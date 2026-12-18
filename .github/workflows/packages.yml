@@ -1,0 +1,142 @@
+name: Browser packages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container: ghcr.io/davide-matasci/myos-ci:latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ./scripts/prepare.sh
+      - name: Check dependency selection and mirror validation
+        run: python3 -m unittest discover -s tests -v
+      - uses: actions/cache@v4
+        id: sdk
+        with:
+          path: work/sdk.tar.zst
+          key: sdk-v1-${{ hashFiles('myos.rev', 'scripts/sdk.sh', 'packages/*/port.env') }}
+      - if: steps.sdk.outputs.cache-hit != 'true'
+        run: ./scripts/sdk.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk
+          path: work/sdk.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  browser:
+    needs: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    container: ghcr.io/davide-matasci/myos-ci:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64, riscv64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ./scripts/prepare.sh
+      - name: Install WebKit build tools
+        run: |
+          apt-get update -q
+          apt-get install -y --no-install-recommends ruby gperf unifdef
+      - uses: actions/download-artifact@v7
+        with:
+          name: sdk
+          path: work
+      - uses: actions/cache@v4
+        with:
+          path: |
+            work/myos/target/webkitgtk-mlibc-${{ matrix.arch }}
+            work/myos/target/.myos-webkitgtk-${{ matrix.arch }}-version
+          key: webkit-v1-${{ matrix.arch }}-${{ hashFiles('myos.rev', 'packages/webkitgtk/**', 'scripts/sdk.sh') }}
+      - run: ./scripts/browser.sh "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: library-${{ matrix.arch }}
+          path: work/*-webkitgtk.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apps-${{ matrix.arch }}
+          path: work/*-apps.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  guest:
+    needs: browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64, riscv64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ./scripts/prepare.sh
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-26
+          components: rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi, aarch64-unknown-none-softfloat, riscv64imac-unknown-none-elf, aarch64-unknown-none, riscv64gc-unknown-none-elf
+      - uses: actions/download-artifact@v7
+        with:
+          name: sdk
+          path: work
+      - uses: actions/download-artifact@v7
+        with:
+          name: apps-${{ matrix.arch }}
+          path: work
+      - run: ./scripts/test.sh "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mirror-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: guest
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: library-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mirror-*
+          path: dist
+          merge-multiple: true
+      - name: Publish all tested architectures together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release.sh
