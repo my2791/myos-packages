@@ -1,0 +1,71 @@
+name: Build one native compiler pair
+on:
+  workflow_call:
+    inputs:
+      arch:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  llvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compiler-setup
+      - uses: actions/download-artifact@v7
+        with:
+          name: sdk
+          path: compilers/work
+      - id: inputs
+        run: ./compilers/build.sh llvm "${{ inputs.arch }}" key
+      - uses: actions/cache@v4
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: compilers/work/${{ inputs.arch }}-llvm.tar.zst
+      - run: ./compilers/build.sh llvm "${{ inputs.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.arch }}-llvm
+          path: compilers/work/${{ inputs.arch }}-llvm.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  rustc:
+    needs: llvm
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compiler-setup
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '{sdk,${{ inputs.arch }}-llvm}'
+          path: compilers/work
+          merge-multiple: true
+      - id: inputs
+        run: ./compilers/build.sh rustc "${{ inputs.arch }}" key
+      - uses: actions/cache@v4
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: compilers/work/${{ inputs.arch }}-rustc.tar.zst
+      - run: ./compilers/build.sh rustc "${{ inputs.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.arch }}-rustc
+          path: compilers/work/${{ inputs.arch }}-rustc.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5

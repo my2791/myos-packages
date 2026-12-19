@@ -1,5 +1,13 @@
 # myos-packages
 
+There are two independent release series for x86-64, AArch64 and RISC-V.
+
+- The [native compiler suite](compilers/README.md) ships LLVM, its development libraries,
+  rustc with Cargo, and the offline myos source package. Choose a `compilers-` tag.
+- The browser suite below uses `webkitgtk-` tags.
+
+## Browser packages
+
 Independent releases of [WebKitGTK](packages/webkitgtk/README.md),
 [webkitgtk-smoke](packages/webkitgtk-smoke/README.md) and
 [surf](packages/surf/README.md) for x86_64, AArch64 and RISC-V (riscv64).
@@ -8,7 +16,7 @@ This repository pins [myos](https://github.com/davide-matasci/myos) in
 
 ## Install on myos
 
-Choose a [release](https://github.com/my2791/myos-packages/releases) and
+Choose a [WebKitGTK release](https://github.com/my2791/myos-packages/releases) and
 substitute its tag for TAG. Give this mirror its own app root so the normal
 OS packages and their update source stay intact.
 
@@ -64,7 +72,7 @@ by name. They check page rendering, JavaScript and navigation with xprop.
 
 ## Publishing
 
-Pull requests build and test all three architectures. A successful main
+Browser changes build and test all three architectures. A successful main
 branch run creates one GitHub release named
 `webkitgtk-<upstream version>-<package commit prefix>`. The release job
 alone has write access. It never modifies the OS repository.

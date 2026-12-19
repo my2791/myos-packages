@@ -1,9 +1,24 @@
 name: Browser packages
 
 on:
+  # For workflow-only edits, use the manual dispatch.
   pull_request:
+    paths:
+      - 'packages/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'myos.rev'
+      - 'licenses/**'
+      - 'THIRD_PARTY_NOTICES.md'
   push:
     branches: [main]
+    paths:
+      - 'packages/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'myos.rev'
+      - 'licenses/**'
+      - 'THIRD_PARTY_NOTICES.md'
   workflow_dispatch:
 
 permissions:
