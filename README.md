@@ -34,8 +34,9 @@ apps only. Use the OS mirror for system upgrades.
 ## Build and test
 
 Use a clean checkout on Linux with the tools in the pinned myos Dockerfile,
-plus Ruby, gperf and unifdef. The guest tests also use the pinned myos Rust
-toolchain with rust-src, LLVM tools and the targets in its rust-toolchain.toml.
+plus Ruby, gperf and unifdef. The browser build needs the pinned myos Rust
+nightly with `llvm-tools-preview` for cross-architecture stripping. Guest
+tests also need rust-src and the targets in the OS rust-toolchain.toml.
 Use a POSIX.1-2024 /bin/sh with pipefail as in the CI image.
 
 ```sh

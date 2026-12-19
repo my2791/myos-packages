@@ -40,7 +40,9 @@ jobs:
     needs: sdk
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    container: ghcr.io/davide-matasci/myos-ci:latest
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +52,11 @@ jobs:
         with:
           persist-credentials: false
       - run: ./scripts/prepare.sh
+      - name: Install the cross-strip tool used by the myos wrappers
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-07-26
+          components: llvm-tools-preview
       - name: Install WebKit build tools
         run: |
           apt-get update -q

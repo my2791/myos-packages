@@ -19,7 +19,7 @@ The programs statically link LGPL components. The release tag identifies
 the exact program sources, fetch scripts, patches, compatibility headers
 and link commands under `packages/`. The release's `myos.rev` identifies the
 corresponding myos build scripts, libraries, toolchain and X11 recipes.
-The [pinned OS notices](https://github.com/davide-matasci/myos/blob/b4c14c1dea8ae0d30744ba30edd56dd3bdcbeef2/THIRD_PARTY_NOTICES.md)
+The [pinned OS notices](https://github.com/davide-matasci/myos/blob/5671dd184e10f48dad227311d1751cd678d0868f/THIRD_PARTY_NOTICES.md)
 identify their licenses and source locations, including GTK, GLib, the
 graphics and font stack, libsoup, LibreSSL and TinyX. HarfBuzz's ICU library
 uses the HarfBuzz pin in `packages/cairo-pango/versions.env` there. License
