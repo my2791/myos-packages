@@ -77,12 +77,25 @@ else
 fi
 """)
         listing.chmod(0o755)
+        # The independent port also reads a source outside its directory,
+        # like the OS's two C smoke builds.
+        shared = self.root / "ports/shared.c"
+        shared.parent.mkdir()
+        shared.write_text("first")
         for n in ports:
             path = self.root / "ports" / n
             path.mkdir(parents=True)
             script = path / "build.sh"
-            script.write_text(f"#!/bin/sh\nmkdir -p target\necho {n} >> built\necho {n} > target/{n}\n")
+            source = {"libc": "ports/libc/input", "consumer": "target/libc", "other": "ports/shared.c"}[n]
+            script.write_text(f"""#!/bin/sh
+mkdir -p target
+cmp -s {source} target/{n} && exit 0
+echo {n} >> built
+cp {source} target/{n}
+""")
             script.chmod(0o755)
+        (self.root / "ports/libc/input").write_text("initial")
+
         def git(*args):
             subprocess.run(["git", *args], cwd=self.root, check=True)
 
@@ -95,8 +108,20 @@ fi
             self.assertEqual((self.root / "built").read_text().splitlines(), list(ports))
             shutil.rmtree(self.root / "target")
             (self.root / "built").write_text("")
-            (self.root / "ports/libc/input").touch()
+            (self.root / "ports/libc/input").write_text("changed")
             git("add", "ports")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "libc")
             build.base()
             self.assertEqual((self.root / "built").read_text().splitlines(), ["libc", "consumer"])
-            self.assertEqual((self.root / "target/other").read_text(), "other\n")
+            self.assertEqual((self.root / "target/other").read_text(), "first")
+
+            shutil.rmtree(self.root / "target")
+            (self.root / "built").write_text("")
+            before = build.base_inputs(ports)
+            shared.write_text("second")
+            git("add", "ports")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "shared")
+            self.assertNotEqual(before, build.base_inputs(ports))
+            build.base()
+            self.assertEqual((self.root / "built").read_text().splitlines(), ["other"])
+            self.assertEqual((self.root / "target/other").read_text(), "second")

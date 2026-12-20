@@ -14,17 +14,11 @@ WORK = ROOT / "work"
 SHARED = ["Dockerfile", "rust-toolchain.toml", "toolchain", "targets", "scripts", ".cargo"]
 
 
-def base_inputs(ports, names):
-    # Hash each port with its build dependencies. The OS revision stays in
-    # guest keys even when all the userspace binaries can be reused.
-    shared = git(OS, "ls-tree", "-r", "HEAD", "--", *SHARED)
-    deps = {n: p["deps"] for n, p in ports.items()}
-    inputs = {}
-    for name in sorted(names):
-        paths = [ports[n]["dir"] for n in sorted(closure(deps, [name]))]
-        files = git(OS, "ls-files", "--stage", "--", *paths)
-        inputs[name] = hashlib.sha256((shared + "\n" + files).encode()).hexdigest()
-    return inputs
+def base_inputs(names):
+    # OS ports can compile sources outside their declared dependency graph.
+    # Use the OS source trees (before staging local recipes) for exact hits.
+    trees = git(OS, "ls-tree", "HEAD", "--", *SHARED, "ports", "user", "packages", "linux-compat")
+    return dict.fromkeys(names, hashlib.sha256(trees.encode()).hexdigest())
 
 
 def run(*args, **kwargs):
@@ -45,21 +39,21 @@ def restore(path):
 
 
 def base():
-    ports, _, keep = mirror.graph()
-    inputs = base_inputs(ports, keep - LOCAL.keys())
+    _, _, keep = mirror.graph()
+    inputs = base_inputs(keep - LOCAL.keys())
     mirror.select()
     previous = WORK / "base.tar.zst"
     manifest = "target/.base-inputs.json"
     legacy = previous.exists() and os.environ.get("LEGACY_EXACT") == "true"
-    reused = {}
+    restored = {}
     if previous.exists():
         if legacy:
             # The previous format was cached by exact OS revision and port set.
             run("tar", "--zstd", "--exclude=__pycache__", "-xf", previous)
         else:
             old = json.loads(output("tar", "--zstd", "-xOf", previous, manifest))
-            reused = {n: record for n, record in old.items() if inputs.get(n) == record["key"]}
-            paths = {path for record in reused.values() for path in record["files"]}
+            restored = {n: record for n, record in old.items() if n in inputs}
+            paths = {path for record in restored.values() for path in record["files"]}
             if paths:
                 run("tar", "--zstd", "-xf", previous, "-T", "-",
                     input="".join(f + "\n" for f in sorted(paths)), text=True)
@@ -68,10 +62,9 @@ def base():
         name, script = entry.split()
         if name in LOCAL:
             continue
-        if name in reused:
-            records[name] = reused[name]
-            continue
-        if not legacy:
+        # For a different OS tree, let the port check its own stamp against
+        # its sources and the outputs of its already refreshed dependencies.
+        if not legacy and (name not in restored or restored[name]["key"] != inputs[name]):
             run("./" + script)
         paths = output("./scripts/ports.sh", "--outputs", name).splitlines()
         files = [p for p in paths if not p.endswith("-outputs") and (OS / p).exists()]
@@ -274,8 +267,8 @@ if __name__ == "__main__":
     if mode == "test-key":
         report("key", test_key(*args, os.environ["REV"]))
     elif mode == "check":
-        os_ports, _, keep = mirror.graph()
-        keys = base_inputs(os_ports, keep - LOCAL.keys())
+        _, _, keep = mirror.graph()
+        keys = base_inputs(keep - LOCAL.keys())
         report("base", "base-v3-" + hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest())
         report("ports", hashlib.sha256(" ".join(sorted(keep - LOCAL.keys())).encode()).hexdigest())
         for arch in ARCHES:
