@@ -9,6 +9,7 @@ on:
         type: string
         required: true
 permissions:
+  actions: read
   contents: read
 jobs:
   package:
@@ -45,14 +46,26 @@ jobs:
           merge-multiple: true
       - name: Restore inputs and determine the package key
         id: inputs
-        run: python3 scripts/build.py key "$PACKAGE" "$ARCH"
+        run: |
+          python3 scripts/prebuilt.py "$PACKAGE" "$ARCH"
+          python3 scripts/build.py key "$PACKAGE" "$ARCH"
       - uses: actions/cache@v4
         id: cache
         with:
           key: ${{ steps.inputs.outputs.key }}
           path: work/${{ matrix.arch }}-${{ matrix.name }}.tar.zst
+      - name: Check inputs and restore pinned build if needed
+        if: hashFiles(format('packages/{0}/prebuilt.toml', matrix.name)) != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.inputs.outputs.key }}
+        run: python3 scripts/prebuilt.py "$PACKAGE" "$ARCH" "$CACHE_KEY"
       - name: Build or validate cached outputs
-        run: python3 scripts/build.py package "$PACKAGE" "$ARCH"
+        run: |
+          if [ -f "packages/$PACKAGE/prebuilt.toml" ]; then
+            test -s "work/$ARCH-$PACKAGE.tar.zst"
+          fi
+          python3 scripts/build.py package "$PACKAGE" "$ARCH"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.wave }}-${{ matrix.rev }}-${{ matrix.arch }}-${{ matrix.name }}

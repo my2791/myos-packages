@@ -117,6 +117,19 @@ CI caches each package's declared outputs. An optional `cache.sh` defines
 `myos_<name>_version_hash` and `myos_<name>_is_current` for precise keys
 and freshness checks. Use underscores in place of dashes in function names.
 
+A package can pin a previously tested build in `prebuilt.toml` to prevent
+an automatic CI rebuild. This applies to single-prefix, per-architecture
+packages. CI checks the staged recipe, transitive dependency sources and
+toolchain against the reviewed input digest. On a cache miss it verifies
+the pinned GitHub artifact ZIP by SHA-256 before importing the prefix.
+The original OS revision is preserved. An input mismatch, missing archive
+or invalid digest stops the job. Local source builds remain available.
+
+These pins refer to retained workflow artifacts. If both a cache and its
+artifact expire, supply a verified replacement or deliberately remove the
+pin to allow a source build. Review any changes to the build inputs before
+updating a pin. The normal package checks and guest tests still run.
+
 For each guest, prepare again and place the base and matching package
 archives in `work/`. Run `python3 scripts/build.py guest "$arch"`.
 Use KVM for x86_64. Each package's tests run by name in QEMU.
