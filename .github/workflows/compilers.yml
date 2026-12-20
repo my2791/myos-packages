@@ -1,0 +1,190 @@
+name: Native compilers
+on:
+  pull_request:
+    paths:
+      - 'compilers/**'
+      - '.github/actions/compiler-setup/**'
+      - '.github/workflows/compiler*.yml'
+      - 'licenses/**'
+  push:
+    branches: [main]
+    paths:
+      - 'compilers/**'
+      - '.github/actions/compiler-setup/**'
+      - '.github/workflows/compiler*.yml'
+      - 'licenses/**'
+  schedule:
+    - cron: '0 0 1 * *'
+  workflow_dispatch:
+    inputs:
+      self_host:
+        description: Also rebuild the OS, LLVM and rustc inside x86-64 myos
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ./compilers/prepare.sh
+      - run: python3 -m unittest discover -s compilers/tests -v
+
+  base:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [sdk, source]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compiler-setup
+      - uses: actions/cache@v4
+        if: matrix.stage == 'sdk'
+        id: sdk
+        with:
+          path: compilers/work/sdk.tar.zst
+          key: compiler-sdk-v1-${{ hashFiles('compilers/myos.rev', 'compilers/build.sh') }}
+      - if: steps.sdk.outputs.cache-hit != 'true'
+        run: ./compilers/build.sh "${{ matrix.stage }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.stage }}
+          path: compilers/work/${{ matrix.stage }}.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  tools:
+    needs: base
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compiler-setup
+      - uses: actions/download-artifact@v7
+        with:
+          name: sdk
+          path: compilers/work
+      - uses: actions/cache@v4
+        id: tools
+        with:
+          path: compilers/work/tools.tar.zst
+          key: compiler-tools-v1-${{ hashFiles('compilers/myos.rev', 'compilers/build.sh', 'compilers/mirror.py', 'compilers/packages/*/port.env') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: ./compilers/build.sh tools
+      - run: cp compilers/work/myos/THIRD_PARTY_NOTICES.md compilers/work/myos-notices.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tools
+          path: |
+            compilers/work/tools.tar.zst
+            compilers/work/myos-notices.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  compiler:
+    needs: base
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64, riscv64]
+    uses: ./.github/workflows/compiler-arch.yml
+    with:
+      arch: ${{ matrix.arch }}
+
+  guest:
+    needs: [tools, compiler]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64, riscv64]
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root --device /dev/kvm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compiler-setup
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '{tools,source,${{ matrix.arch }}-llvm,${{ matrix.arch }}-rustc}'
+          path: compilers/work
+          merge-multiple: true
+      - run: ./compilers/test.sh "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mirror-${{ matrix.arch }}
+          path: compilers/dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  self-host:
+    if: github.event_name == 'schedule' || inputs.self_host
+    needs: [tools, compiler]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [self-host, toolchain, toolchain-rust]
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root --device /dev/kvm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compiler-setup
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '{tools,source,x86_64-llvm,x86_64-rustc}'
+          path: compilers/work
+          merge-multiple: true
+      - run: ./compilers/test.sh x86_64 "${{ matrix.group }}"
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: guest
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mirror-*
+          path: compilers/dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: tools
+          path: compilers/work
+      - run: cp compilers/work/myos-notices.md compilers/dist/
+      - name: Publish all three tested mirrors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./compilers/release.sh
