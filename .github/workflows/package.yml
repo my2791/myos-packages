@@ -10,6 +10,7 @@ on:
         required: true
 permissions:
   actions: read
+  pull-requests: read
   contents: read
 env:
   PACKAGE: ${{ inputs.package }}
@@ -39,7 +40,8 @@ jobs:
           names: ${{ fromJSON(inputs.spec).names }}
       - uses: actions/download-artifact@v7
         with:
-          name: base-${{ env.REV }}
+          pattern: base-${{ env.REV }}-*
+          merge-multiple: true
           path: work
       - uses: actions/download-artifact@v7
         if: matrix.pattern != ''
@@ -55,15 +57,20 @@ jobs:
         with:
           key: ${{ steps.inputs.outputs.key }}
           path: work/${{ matrix.arch }}-${{ inputs.package }}.tar.zst
-      - name: Look for a compatible previous build
-        if: steps.cache.outputs.cache-hit != 'true' && hashFiles(format('packages/{0}/prebuilt.toml', inputs.package)) != ''
+      - name: Restore a matching package across branches
+        id: reuse
+        if: steps.cache.outputs.cache-hit != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CACHE_KEY: ${{ steps.inputs.outputs.key }}
-        run: python3 scripts/prebuilt.py "$PACKAGE" "$ARCH" "$CACHE_KEY"
+          # The container user differs from the runner that owns the checkout.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: ${{ github.workspace }}
+        run: python3 scripts/reuse.py "$CACHE_KEY" "$ARCH-$PACKAGE.tar.zst" "$PACKAGE" "$ARCH"
       - name: Build missing outputs
         id: compile
-        if: steps.cache.outputs.cache-hit != 'true' && hashFiles(format('work/{0}-{1}.tar.zst', matrix.arch, inputs.package)) == ''
+        if: steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
         run: python3 scripts/build.py package "$PACKAGE" "$ARCH"
       - name: Validate the package archive
         env:
@@ -81,11 +88,10 @@ jobs:
           echo "$PACKAGE ($ARCH) $result" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: package-${{ inputs.package }}-${{ matrix.arch }}
+          name: ${{ steps.inputs.outputs.key }}
           path: work/${{ matrix.arch }}-${{ inputs.package }}.tar.zst
           compression-level: 0
           if-no-files-found: error
-          retention-days: 5
 
   test:
     needs: build
@@ -122,19 +128,32 @@ jobs:
         with:
           key: ${{ steps.inputs.outputs.key }}
           path: work/passed
-      - uses: ./.github/actions/setup
+      - name: Check for a matching guest pass across branches
+        id: reuse
         if: steps.passed.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.inputs.outputs.key }}
+        run: python3 scripts/reuse.py "$CACHE_KEY" passed
+      - uses: ./.github/actions/setup
+        if: steps.passed.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
         with:
           rev: ${{ env.REV }}
           names: ${{ fromJSON(inputs.spec).names }}
       - uses: actions/download-artifact@v7
-        if: steps.passed.outputs.cache-hit != 'true'
+        if: steps.passed.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
         with:
-          name: base-${{ env.REV }}
+          pattern: base-${{ env.REV }}-*
+          merge-multiple: true
           path: work
       - name: Reuse a previous pass
-        if: steps.passed.outputs.cache-hit == 'true'
+        if: steps.passed.outputs.cache-hit == 'true' || steps.reuse.outputs.hit == 'true'
         run: echo "$PACKAGE ($ARCH) reused a passing guest test" >> "$GITHUB_STEP_SUMMARY"
       - name: Boot myos and run this package's tests
-        if: steps.passed.outputs.cache-hit != 'true'
+        if: steps.passed.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
         run: python3 scripts/build.py guest "$ARCH" "$PACKAGE" "$GROUP"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.inputs.outputs.key }}
+          path: work/passed
+          if-no-files-found: error

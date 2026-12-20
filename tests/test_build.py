@@ -1,4 +1,6 @@
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -60,3 +62,66 @@ class PackageJobs(unittest.TestCase):
             log.write_text("TEST hello PASS")
             build.guest("aarch64", "app")
             self.assertTrue((self.root / "passed").is_file())
+
+    def test_base_only_rebuilds_changed_port_and_its_consumers(self):
+        ports = {n: dict(dir="ports/" + n, deps=deps)
+                 for n, deps in [("libc", []), ("consumer", ["libc"]), ("other", [])]}
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        listing = scripts / "ports.sh"
+        listing.write_text("""#!/bin/sh
+if [ "$1" = --build-list ]; then
+    for name in libc consumer other; do echo "$name ports/$name/build.sh"; done
+else
+    echo target/$2
+fi
+""")
+        listing.chmod(0o755)
+        # The independent port also reads a source outside its directory,
+        # like the OS's two C smoke builds.
+        shared = self.root / "ports/shared.c"
+        shared.parent.mkdir()
+        shared.write_text("first")
+        for n in ports:
+            path = self.root / "ports" / n
+            path.mkdir(parents=True)
+            script = path / "build.sh"
+            source = {"libc": "ports/libc/input", "consumer": "target/libc", "other": "ports/shared.c"}[n]
+            script.write_text(f"""#!/bin/sh
+mkdir -p target
+cmp -s {source} target/{n} && exit 0
+echo {n} >> built
+cp {source} target/{n}
+""")
+            script.chmod(0o755)
+        (self.root / "ports/libc/input").write_text("initial")
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+
+        git("init", "-q")
+        git("add", "ports", "scripts")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
+        with patch.object(build.mirror, "graph", return_value=(ports, set(), set(ports))), \
+             patch.object(build.mirror, "select"), patch.dict(build.os.environ, LEGACY_EXACT="false"):
+            build.base()
+            self.assertEqual((self.root / "built").read_text().splitlines(), list(ports))
+            shutil.rmtree(self.root / "target")
+            (self.root / "built").write_text("")
+            (self.root / "ports/libc/input").write_text("changed")
+            git("add", "ports")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "libc")
+            build.base()
+            self.assertEqual((self.root / "built").read_text().splitlines(), ["libc", "consumer"])
+            self.assertEqual((self.root / "target/other").read_text(), "first")
+
+            shutil.rmtree(self.root / "target")
+            (self.root / "built").write_text("")
+            before = build.base_inputs(ports)
+            shared.write_text("second")
+            git("add", "ports")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "shared")
+            self.assertNotEqual(before, build.base_inputs(ports))
+            build.base()
+            self.assertEqual((self.root / "built").read_text().splitlines(), ["other"])
+            self.assertEqual((self.root / "target/other").read_text(), "second")

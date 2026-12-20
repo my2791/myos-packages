@@ -45,7 +45,7 @@ class Planner(unittest.TestCase):
         jobs = plan.matrices(ports, {"rev": list(ports)}, {"b"})
         self.assertEqual(set(jobs["packages"]), {"a", "b", "c", "d"})
         self.assertEqual({j["arch"] for j in jobs["packages"]["c"]["build"]}, set(plan.ARCHES))
-        self.assertEqual(jobs["packages"]["c"]["build"][0]["pattern"], "package-{a,b}-{x86_64,all}")
+        self.assertEqual(jobs["packages"]["c"]["build"][0]["pattern"], "port-v1-{a,b}-{x86_64,all}-*")
         self.assertEqual(jobs["packages"]["d"]["names"], "a b c d")
         self.assertEqual(jobs["packages"]["d"]["build"][0]["pattern"], "")
 
@@ -69,7 +69,7 @@ class Planner(unittest.TestCase):
         self.assertEqual(set(jobs), {"surf", "webkitgtk"})
         self.assertEqual(jobs["webkitgtk"]["test"], [])
         self.assertEqual({j["arch"] for j in jobs["surf"]["test"]}, set(plan.ARCHES))
-        self.assertEqual(jobs["surf"]["test"][0]["pattern"], "package-{surf,webkitgtk}-{x86_64,all}")
+        self.assertEqual(jobs["surf"]["test"][0]["pattern"], "port-v1-{surf,webkitgtk}-{x86_64,all}-*")
         self.assertEqual(set(plan.matrices(ports, builds, {"llvm"}, tests_only=True)["packages"]), {"llvm"})
         jobs = plan.matrices(ports, builds, {"webkitgtk"})["packages"]
         self.assertEqual(set(jobs), {"surf", "webkitgtk", "webkitgtk-smoke"})
