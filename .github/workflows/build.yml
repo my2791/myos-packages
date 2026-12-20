@@ -1,0 +1,62 @@
+name: Build packages
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        type: string
+        required: true
+      wave:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.matrix) }}
+    name: ${{ matrix.name }} (${{ matrix.arch }})
+    timeout-minutes: 360
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    env:
+      PACKAGE: ${{ matrix.name }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          rev: ${{ matrix.rev }}
+          names: ${{ matrix.names }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: base-${{ matrix.rev }}
+          path: work
+      - uses: actions/download-artifact@v7
+        if: inputs.wave == 'rest'
+        with:
+          pattern: roots-${{ matrix.rev }}-${{ matrix.arch == 'all' && '*' || format('{{{0},all}}', matrix.arch) }}-*
+          path: work
+          merge-multiple: true
+      - name: Restore inputs and determine the package key
+        id: inputs
+        run: python3 scripts/build.py key "$PACKAGE" "$ARCH"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: work/${{ matrix.arch }}-${{ matrix.name }}.tar.zst
+      - name: Build or validate cached outputs
+        run: python3 scripts/build.py package "$PACKAGE" "$ARCH"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.wave }}-${{ matrix.rev }}-${{ matrix.arch }}-${{ matrix.name }}
+          path: work/${{ matrix.arch }}-${{ matrix.name }}.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5

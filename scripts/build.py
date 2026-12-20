@@ -1,0 +1,208 @@
+"""Build declared outputs using the staged OS, with a cache per package."""
+import hashlib
+import os
+import re
+import runpy
+import subprocess
+import sys
+
+import mirror
+from plan import ARCHES, OS, ROOT, closure, extended, git, order, recipes
+
+WORK = ROOT / "work"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, cwd=OS, check=True, **kwargs)
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=OS, text=True).strip()
+
+
+def save(path, files):
+    run("tar", "--sparse", "-I", "zstd -T0", "-cf", path, "-T", "-",
+        input="".join(f + "\n" for f in sorted(set(files))), text=True)
+
+
+def restore(path):
+    run("tar", "--zstd", "-xf", path)
+
+
+def base():
+    mirror.select()
+    files = []
+    for entry in output("./scripts/ports.sh", "--build-list", "all").splitlines():
+        name, script = entry.split()
+        if name in LOCAL:
+            continue
+        run("./" + script)
+        files.extend(p for p in output("./scripts/ports.sh", "--outputs", name).splitlines()
+                     if not p.endswith("-outputs") and (OS / p).exists())
+    save(WORK / "base.tar.zst", files)
+
+
+def outputs(name, arch):
+    # Use the OS's path expansion and stamp rules for all output types.
+    paths = output("sh", "-eu", "-c", """
+        ROOT=$PWD
+        . scripts/ports.sh
+        myos_port_outputs "$1" "$2"
+    """, "outputs", name, "" if arch == "all" else arch).splitlines()
+    return [p for p in paths if "/.myos-" not in p or (OS / p).is_file()]
+
+
+def cache(name, action):
+    return output("sh", "-eu", "-c", """
+        ROOT=$PWD
+        . scripts/myos-c-userspace-lib.sh
+        . "./packages/$1/cache.sh"
+        fn=$(printf '%s' "$1" | tr - _)
+        "myos_${fn}_$2"
+    """, "cache", name, action)
+
+
+def archive(name, arch):
+    target = arch if LOCAL[name].get("PORT_ARCH_JOBS") == "1" else "all"
+    return WORK / f"{target}-{name}.tar.zst"
+
+
+def build(name, arch):
+    port = LOCAL[name]
+    path = archive(name, arch)
+    if path.exists():
+        restore(path)
+    else:
+        tools = port.get("PORT_HOST_TOOLS", "").split()
+        if tools:
+            run("apt-get", "update", "-q")
+            run("apt-get", "install", "-y", "--no-install-recommends", *tools)
+        preflight = OS / "packages" / name / "preflight.sh"
+        if preflight.exists():
+            run(preflight, arch)
+        run("./packages/" + name + "/" + port["PORT_BUILD"])
+    if (OS / "packages" / name / "cache.sh").exists():
+        cache(name, "is_current")
+    files = outputs(name, arch)
+    if not files or not all((OS / f).exists() for f in files):
+        raise ValueError(f"incomplete outputs for {name} {arch}")
+    if not path.exists():
+        save(path, files)
+
+
+def key(name, arch):
+    restore(WORK / "base.tar.zst")
+    deps = {n: set(p.get("PORT_DEPS", "").split()) & LOCAL.keys() for n, p in LOCAL.items()}
+    inputs = closure(deps, [name])
+    digest = hashlib.sha256()
+    for dep in order(deps):
+        if dep not in inputs or dep == name:
+            continue
+        # Deeper graphs can have intermediate nodes beyond the first wave.
+        for target in (ARCHES if arch == "all" and LOCAL[dep].get("PORT_ARCH_JOBS") == "1" else [arch]):
+            environment(target)
+            build(dep, target)
+            with archive(dep, target).open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    environment(arch)
+    if (OS / "packages" / name / "cache.sh").exists():
+        value = cache(name, "version_hash")
+        if not re.fullmatch("[0-9a-f]{64}", value):
+            raise ValueError(f"{name}: undefined key {value}")
+    else:
+        digest.update(git(OS, "rev-parse", "HEAD").encode())
+        for path in sorted((OS / "packages" / name).rglob("*")):
+            if path.is_file() and path.name not in ("README.md", "test.sh"):
+                digest.update(path.relative_to(OS).as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        value = digest.hexdigest()
+    return f"port-v1-{name}-{arch}-{value}"
+
+
+def environment(arch):
+    if arch not in (*ARCHES, "all"):
+        raise ValueError(arch)
+    for n in LOCAL:
+        var = "MYOS_" + re.sub("[^A-Z0-9]", "_", n.upper()) + "_ARCHES"
+        os.environ[var] = arch if arch != "all" else " ".join(ARCHES)
+
+
+def tests(arch, owner="", group=""):
+    planner = runpy.run_path(str(OS / "scripts/ci-select.py"))
+    ports = planner["load_ports"]()
+    tests = planner["load_tests"](ports)
+    names = [owner] if owner else list(LOCAL)
+    slow = {tag for name in LOCAL for tag in extended(name)}
+    want = []
+    for name in names:
+        port = ports[name]
+        if not group:
+            want.extend(LOCAL[name].get("PORT_TEST_ALSO", "").split())
+        if port["test"]:
+            text = (OS / port["dir"] / port["test"]).read_text()
+            for line in text.splitlines():
+                match = planner["TEST_LINE"].match(line)
+                if match:
+                    test = match[2]
+                    tags = tests[test]
+                    if (group in tags if group else not tags.intersection(slow)):
+                        want.append(test)
+    return want
+
+
+def guest(arch, owner="", group=""):
+    restore(WORK / "base.tar.zst")
+    for name in LOCAL:
+        restore(archive(name, arch))
+    mirror.select()
+    spec = extended(owner)[group] if group else {}
+    selected = tests(arch, owner, group)
+    if not selected and group:
+        raise ValueError(f"empty test group {group}")
+    board = "uefi" if arch == "x86_64" else arch
+    if arch == "x86_64":
+        os.environ["MYOS_X86_ACCEL"] = "kvm"
+    os.environ["MYOS_RISCV_IOMMU_BARE"] = "1"
+    for k, var in (("memory", "MYOS_X86_MEM"), ("disk", "MYOS_SCRATCH_GIB")):
+        if k in spec:
+            os.environ[var] = str(spec[k])
+    tags = ",".join(selected) or "packages"
+    run("sh", "-e", "-o", "pipefail", "-c",
+        'cargo run -- "$1" test --tags "$2" --skip alpine-disk --budget "$3" 2>&1 | tee ../boot.log',
+        "guest", board, tags, str(spec.get("budget", 110)))
+    log = (WORK / "boot.log").read_text()
+    for test in selected + spec.get("expect", []):
+        if f"TEST {test} PASS" not in log:
+            raise ValueError(f"missing guest result: {test}")
+    if not group:
+        mirror.export(arch)
+
+
+if __name__ == "__main__":
+    os.environ["MYOS_CI_REGISTRY_PUSH"] = "false"
+    ports = recipes()
+    LOCAL = {name: ports[name] for name in (WORK / "names").read_text().split()}
+    mode, *args = sys.argv[1:]
+    if mode == "check":
+        mirror.graph()
+        for arch in ARCHES:
+            print(arch, tests(arch))
+        for name in LOCAL:
+            for tag, spec in extended(name).items():
+                assert tests(spec["arch"], name, tag), f"empty group: {tag}"
+    elif mode == "base":
+        base()
+    elif mode == "guest":
+        environment(args[0])
+        guest(*args)
+    else:
+        name, arch = args
+        environment(arch)
+        if mode == "key":
+            value = key(name, arch)
+            with open(os.getenv("GITHUB_OUTPUT", "/dev/stdout"), "a") as out:
+                print("key=" + value, file=out)
+        elif mode == "package":
+            build(name, arch)
+        else:
+            raise ValueError(mode)

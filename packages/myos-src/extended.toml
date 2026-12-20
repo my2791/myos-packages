@@ -1,0 +1,15 @@
+# Separate boots for the long, x86-only native rebuilds.
+[self-host]
+arch = "x86_64"
+budget = 45
+expect = ["booted_self_built", "self_built_https", "self_built_std", "self_built_rg", "self_built_dl"]
+
+[toolchain]
+arch = "x86_64"
+budget = 330
+
+[toolchain-rust]
+arch = "x86_64"
+budget = 100
+memory = 12288
+disk = 20

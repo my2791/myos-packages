@@ -1,88 +1,97 @@
-"""Limit the disposable checkout to this mirror and check its release assets."""
-
+"""Select the OS ports needed in a guest and verify the resulting mirror."""
+import fnmatch
 import hashlib
-from pathlib import Path
+import json
 import runpy
 import shutil
-import sys
+import subprocess
 import tarfile
 
-ROOT = Path(__file__).resolve().parents[1]
-OS = ROOT / "work/myos"
-APPS = {"surf", "webkitgtk-smoke", "tinyx"}
-ARCHES = ("x86_64", "aarch64", "riscv64")
+from plan import ARCHES, OS, ROOT, closure, git, order, recipes, requirements
 
 
-def packages():
-    # Reuse the same descriptor parser that selects the OS's boot tests.
-    planner = runpy.run_path(str(OS / "scripts/ci-select.py"))
-    ports = planner["load_ports"]()
-    todo = list(APPS)
-    runtime = set()
-    while todo:
-        name = todo.pop()
-        if name not in runtime:
-            runtime.add(name)
-            todo.extend(ports[name]["rdeps"])
-    return ports, runtime
+def graph():
+    ports = runpy.run_path(str(OS / "scripts/ci-select.py"))["load_ports"]()
+    local = recipes()
+    selected = (ROOT / "work/names").read_text().split()
+    for edge in ("deps", "rdeps"):
+        order({n: p[edge] for n, p in ports.items()})
+    apps = set()
+    for n in selected:
+        if local[n].get("PORT_FILES"):
+            apps.add(n)
+        for dep in local[n].get("PORT_TEST_DEPS", "").split():
+            if dep not in ports:
+                raise ValueError(f"{n}: unknown test dependency {dep}")
+            apps.add(dep)
+    runtime = closure({n: p["rdeps"] for n, p in ports.items()}, apps)
+    image = {n for n, p in ports.items() if p["role"] == "image"}
+    keep = closure({n: p["deps"] for n, p in ports.items()}, image | runtime | set(selected))
+    return ports, runtime, keep
 
 
 def select():
-    # The OS launcher packs every package it discovers. Leave the image
-    # and all build prerequisites in place, including ripgrep's PCRE2.
-    ports, runtime = packages()
-    keep = runtime | {n for n, p in ports.items() if p["role"] == "image"}
-    todo = list(keep)
-    while todo:
-        for dep in ports[todo.pop()]["deps"]:
-            if dep not in keep:
-                keep.add(dep)
-                todo.append(dep)
-    for name in ports.keys() - keep:
-        descriptor = OS / ports[name]["dir"] / "port.env"
-        descriptor.rename(descriptor.with_suffix(".disabled"))
+    ports, _, keep = graph()
+    for n in ports.keys() - keep:
+        path = OS / ports[n]["dir"] / "port.env"
+        path.rename(path.with_suffix(".disabled"))
+
+
+def check_archive(path, required):
+    missing = {"app", *required}
+    with tarfile.open(path, "r|gz") as tar:
+        for item in tar:
+            if (item.isfile() and item.size) or item.issym() or item.islnk():
+                missing -= {pattern for pattern in missing if fnmatch.fnmatchcase(item.name, pattern)}
+            if not missing:
+                break
+    if missing:
+        raise ValueError(f"{path.name} missing {sorted(missing)}")
 
 
 def export(arch):
     if arch not in ARCHES:
         raise ValueError(arch)
-    ports, runtime = packages()
+    ports, names, _ = graph()
+    local = recipes()
+    rev = git(OS, "rev-parse", "HEAD")
     src = OS / "target/packages"
     out = ROOT / "dist"
     out.mkdir(exist_ok=True)
     index = f"{arch}-index.txt"
     header, *rows = (src / index).read_text().splitlines()
-    if not header.startswith("# myos release=") or " abi=" not in header:
-        raise ValueError("missing release or ABI")
-    # Drop the OS packer's image entries. No kernel, boot files or
-    # unrelated packages should appear in this mirror.
+    if not header.startswith("# myos ") or "per_package=1" not in header.split():
+        raise ValueError("expected a per-package index")
+    fields = dict(w.split("=", 1) for w in header.split()[2:])
+    if not rev.startswith(fields["commit"]):
+        raise ValueError("different OS build")
     entries = {row.split()[0]: row for row in rows}
-    for name in sorted(runtime):
-        _, _, size, checksum, filename, deps = entries[name].split()
+    for name in sorted(names):
+        _, _, size, checksum, filename, deps, *needs = entries[name].split()
         if filename != f"{arch}-{name}.tar.gz":
             raise ValueError(filename)
         path = src / filename
-        if path.stat().st_size != int(size) or hashlib.sha256(path.read_bytes()).hexdigest() != checksum:
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if path.stat().st_size != int(size) or digest != checksum:
             raise ValueError(f"incorrect size or digest for {name}")
-        expected = [dep + "@" + entries[dep].split()[1] for dep in ports[name]["rdeps"]]
-        if deps != (",".join(expected) or "-"):
+        versions = [d + "@" + entries[d].split()[1] for d in ports[name]["rdeps"]]
+        if deps != (",".join(versions) or "-"):
             raise ValueError(f"dependency version mismatch for {name}")
-        if name in ("surf", "webkitgtk-smoke"):
-            with tarfile.open(path) as archive:
-                if archive.getmember("bin/custom/" + name).size == 0 or not any(
-                    f.name.startswith("lib/webkitgtk/icudt") and f.name.endswith(".dat") and f.size
-                    for f in archive
-                ):
-                    raise ValueError(f"missing browser or ICU data for {name}")
+        p = local.get(name, {})
+        expected = p.get("PORT_REQUIRES", "abi=" + fields["abi"]).split()
+        if needs != expected:
+            raise ValueError(f"bad ABI requirements for {name}")
+        check_archive(path, p.get("PORT_CHECK_FILES", "").replace("{arch}", arch).split())
         shutil.copyfile(path, out / filename)
-    (out / index).write_text(header + "\n" + "".join(entries[n] + "\n" for n in sorted(runtime)))
-    (out / f"{arch}-packages.txt").write_text("".join(n + "\n" for n in sorted(runtime)))
-
-
-if __name__ == "__main__":
-    if sys.argv[1:] == ["select"]:
-        select()
-    elif len(sys.argv) == 3 and sys.argv[1] == "export":
-        export(sys.argv[2])
-    else:
-        sys.exit("usage: mirror.py select | export ARCH")
+    (out / index).write_text(header + "\n" + "".join(entries[n] + "\n" for n in sorted(names)))
+    builds = {}
+    for name in sorted(names | set((ROOT / "work/names").read_text().split())):
+        port = local.get(name, {"PORT_REQUIRES": "abi=" + fields["abi"]})
+        builds[name] = dict(myos=rev, requires=requirements(port), build=requirements(port, True))
+        if "PORT_EXPORT" in port:
+            prefix = port["PORT_EXPORT"].replace("{arch}", arch)
+            subprocess.run(["tar", "-C", OS / "target", "--zstd", "-cf",
+                            out / f"{arch}-{name}.tar.zst", prefix], check=True)
+    (out / "builds.json").write_text(json.dumps(builds, sort_keys=True, indent=2) + "\n")
+    shutil.copyfile(OS / "THIRD_PARTY_NOTICES.md", out / f"myos-{rev}-notices.md")
