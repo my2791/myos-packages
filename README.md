@@ -94,7 +94,7 @@ in a clean workspace. `MYOS_REPO` can select a local myos clone.
 ```sh
 ./scripts/prepare.sh "$rev" $names
 python3 scripts/build.py check
-python3 scripts/build.py base
+./scripts/base.sh
 ```
 
 Preparation stages recipes in a disposable checkout's Git index so a

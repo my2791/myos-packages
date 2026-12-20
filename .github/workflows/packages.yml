@@ -76,8 +76,10 @@ jobs:
         with:
           key: base-v1-${{ matrix.rev }}-${{ hashFiles('work/names', 'scripts/build.py', 'scripts/mirror.py', 'packages/*/port.env') }}
           path: work/base.tar.zst
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: python3 scripts/build.py base
+      - name: Prepare the shared base archive
+        env:
+          BASE_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: ./scripts/base.sh
       - uses: actions/upload-artifact@v7
         with:
           name: base-${{ matrix.rev }}
