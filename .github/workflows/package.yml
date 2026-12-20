@@ -63,6 +63,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CACHE_KEY: ${{ steps.inputs.outputs.key }}
+          # The container user differs from the runner that owns the checkout.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: ${{ github.workspace }}
         run: python3 scripts/reuse.py "$CACHE_KEY" "$ARCH-$PACKAGE.tar.zst" "$PACKAGE" "$ARCH"
       - name: Build missing outputs
         id: compile
