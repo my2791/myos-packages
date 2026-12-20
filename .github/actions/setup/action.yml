@@ -1,0 +1,32 @@
+name: Package build environment
+description: Stage the resolved OS checkout and install its host toolchain
+inputs:
+  rev:
+    description: Resolved OS commit
+    required: true
+  names:
+    description: Package directories to stage
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: sh
+      env:
+        REV: ${{ inputs.rev }}
+        NAMES: ${{ inputs.names }}
+      run: |
+        set -f
+        ./scripts/prepare.sh "$REV" $NAMES
+        python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+        import tomllib
+        from pathlib import Path
+        toolchain = tomllib.loads(Path('work/myos/rust-toolchain.toml').read_text())['toolchain']
+        print("channel=" + toolchain['channel'])
+        print("targets=" + ",".join(toolchain['targets']))
+        PYTHON
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.prepare.outputs.channel }}
+        components: rust-src, llvm-tools-preview
+        targets: ${{ steps.prepare.outputs.targets }}

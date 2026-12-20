@@ -1,164 +1,235 @@
-name: Browser packages
-
+name: Packages
 on:
-  # For workflow-only edits, use the manual dispatch.
   pull_request:
-    paths:
-      - 'packages/**'
-      - 'scripts/**'
-      - 'tests/**'
-      - 'myos.rev'
-      - 'licenses/**'
-      - 'THIRD_PARTY_NOTICES.md'
+    paths-ignore: ['**/*.md']
   push:
     branches: [main]
-    paths:
-      - 'packages/**'
-      - 'scripts/**'
-      - 'tests/**'
-      - 'myos.rev'
-      - 'licenses/**'
-      - 'THIRD_PARTY_NOTICES.md'
+    paths-ignore: ['**/*.md']
+  schedule:
+    - cron: '0 0 1 * *'
   workflow_dispatch:
+    inputs:
+      extended:
+        description: Run the long guest tests declared by each package
+        type: boolean
+        default: false
+
+concurrency:
+  group: packages-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  sdk:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
-    container: ghcr.io/davide-matasci/myos-ci:latest
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      packages: ${{ steps.plan.outputs.packages }}
+      pack: ${{ steps.plan.outputs.pack }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: ./scripts/prepare.sh
-      - name: Check dependency selection and mirror validation
-        run: python3 -m unittest discover -s tests -v
-      - uses: actions/cache@v4
-        id: sdk
-        with:
-          path: work/sdk.tar.zst
-          key: sdk-v1-${{ hashFiles('myos.rev', 'scripts/sdk.sh', 'packages/*/port.env') }}
-      - if: steps.sdk.outputs.cache-hit != 'true'
-        run: ./scripts/sdk.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sdk
-          path: work/sdk.tar.zst
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
+          fetch-depth: 0
+      - id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          EXTENDED: ${{ github.event_name == 'schedule' || inputs.extended || false }}
+        run: python3 scripts/plan.py
+      - run: python3 -m unittest discover -s tests -v
 
-  browser:
-    needs: sdk
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    container:
-      image: ghcr.io/davide-matasci/myos-ci:latest
-      options: -e HOME=/root
+  base:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64, riscv64]
+        include: ${{ fromJSON(needs.plan.outputs.base) }}
+    timeout-minutes: 300
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: ./scripts/prepare.sh
-      - name: Install the cross-strip tool used by the myos wrappers
-        uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/setup
         with:
-          toolchain: nightly-2026-07-26
-          components: llvm-tools-preview
-      - name: Install WebKit build tools
+          rev: ${{ matrix.rev }}
+          names: ${{ matrix.names }}
+      - name: Validate descriptors and staged shell scripts
+        id: os
         run: |
-          apt-get update -q
-          apt-get install -y --no-install-recommends ruby gperf unifdef
-      - uses: actions/download-artifact@v7
-        with:
-          name: sdk
-          path: work
+          python3 scripts/build.py check
+          cd work/myos
+          git diff --cached --name-only | while read -r path; do
+            case "$path" in
+              *.sh) echo "$path" ;;
+              *) if grep -q '^#!/bin/sh' "$path"; then echo "$path"; fi ;;
+            esac
+          done | xargs -r ./scripts/check-posix-sh.sh
       - uses: actions/cache@v4
+        id: cache
         with:
-          path: |
-            work/myos/target/webkitgtk-mlibc-${{ matrix.arch }}
-            work/myos/target/.myos-webkitgtk-${{ matrix.arch }}-version
-          key: webkit-v1-${{ matrix.arch }}-${{ hashFiles('myos.rev', 'packages/webkitgtk/**', 'scripts/sdk.sh') }}
-      - run: ./scripts/browser.sh "${{ matrix.arch }}"
+          key: base-v2-${{ matrix.rev }}-${{ steps.os.outputs.ports }}
+          restore-keys: |
+            base-v2-${{ matrix.rev }}-
+            base-v1-${{ matrix.rev }}-
+          path: work/base.tar.zst
+      - name: Prepare the shared base archive
+        env:
+          BASE_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: ./scripts/base.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: library-${{ matrix.arch }}
-          path: work/*-webkitgtk.tar.zst
-          if-no-files-found: error
+          name: base-${{ matrix.rev }}
+          path: work/base.tar.zst
           compression-level: 0
-      - uses: actions/upload-artifact@v7
-        with:
-          name: apps-${{ matrix.arch }}
-          path: work/*-apps.tar.zst
           if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
+          retention-days: 5
 
-  guest:
-    needs: browser
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    container:
-      image: ghcr.io/davide-matasci/myos-ci:latest
-      options: -e HOME=/root
+  # Generated by scripts/workflow.py
+  pkg_llvm:
+    name: llvm
+    needs: [plan, base]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['llvm'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'llvm'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['llvm']) }}
+
+  pkg_llvm-dev:
+    name: llvm-dev
+    needs: [plan, base, pkg_llvm]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['llvm-dev'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'llvm-dev'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['llvm-dev']) }}
+
+  pkg_rustc:
+    name: rustc
+    needs: [plan, base, pkg_llvm]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['rustc'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'rustc'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['rustc']) }}
+
+  pkg_myos-src:
+    name: myos-src
+    needs: [plan, base, pkg_llvm-dev, pkg_rustc]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['myos-src'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'myos-src'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['myos-src']) }}
+
+  pkg_webkitgtk:
+    name: webkitgtk
+    needs: [plan, base]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['webkitgtk'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'webkitgtk'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['webkitgtk']) }}
+
+  pkg_surf:
+    name: surf
+    needs: [plan, base, pkg_webkitgtk]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['surf'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'surf'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['surf']) }}
+
+  pkg_webkitgtk-smoke:
+    name: webkitgtk-smoke
+    needs: [plan, base, pkg_webkitgtk]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['webkitgtk-smoke'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'webkitgtk-smoke'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['webkitgtk-smoke']) }}
+
+  pack:
+    needs: [plan, pkg_llvm, pkg_llvm-dev, pkg_rustc, pkg_myos-src, pkg_webkitgtk, pkg_surf, pkg_webkitgtk-smoke]
+  # End generated jobs
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64, riscv64]
+        include: ${{ fromJSON(needs.plan.outputs.pack) }}
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: ./scripts/prepare.sh
-      - uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/setup
         with:
-          toolchain: nightly-2026-07-26
-          components: rust-src, llvm-tools-preview
-          targets: x86_64-unknown-none, x86_64-unknown-uefi, aarch64-unknown-none-softfloat, riscv64imac-unknown-none-elf, aarch64-unknown-none, riscv64gc-unknown-none-elf
+          rev: ${{ matrix.rev }}
+          names: ${{ matrix.names }}
       - uses: actions/download-artifact@v7
         with:
-          name: sdk
+          name: base-${{ matrix.rev }}
           path: work
       - uses: actions/download-artifact@v7
         with:
-          name: apps-${{ matrix.arch }}
+          pattern: ${{ matrix.pattern }}
           path: work
-      - run: ./scripts/test.sh "${{ matrix.arch }}"
+          merge-multiple: true
+      - run: python3 scripts/build.py pack "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v7
         with:
-          name: mirror-${{ matrix.arch }}
+          name: mirror-${{ matrix.rev }}-${{ matrix.arch }}
           path: dist/
-          if-no-files-found: error
           compression-level: 0
+          if-no-files-found: error
 
-  release:
-    needs: guest
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  mirror:
+    needs: pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mirror-*
+          path: work/mirrors
+          merge-multiple: false
+      - run: python3 scripts/release.py
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: distribution
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: mirror
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          pattern: library-*
+          name: distribution
           path: dist
-          merge-multiple: true
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: mirror-*
-          path: dist
-          merge-multiple: true
-      - name: Publish all tested architectures together
+      - name: Publish the tested package mirror
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/release.sh
+        run: |
+          tag="packages-${GITHUB_SHA:0:12}"
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "myos packages ($tag)" \
+            --notes "Install with get-myos -r /mnt/apps -m https://github.com/$GITHUB_REPOSITORY/releases/download/$tag NAME. See builds.json for the myos commits and ABI requirements."
