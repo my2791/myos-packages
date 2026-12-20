@@ -11,6 +11,7 @@ from plan import ARCHES, ROOT, recipes
 def assemble(source, dest, ports, full):
     dest.mkdir()
     previous = None
+    origins = {}
     for arch in ARCHES:
         provenance = {}
         rows = {}
@@ -54,6 +55,8 @@ def assemble(source, dest, ports, full):
                 provenance.setdefault(name, info)
         if not headers or (full and not ports.keys() <= provenance.keys()):
             raise ValueError(f"incomplete release for {arch}")
+        for name, info in provenance.items():
+            origins.setdefault(name, {})[arch] = info.pop("built_with")
         if previous is not None and provenance != previous:
             raise ValueError(f"inconsistent package set for {arch}")
         previous = provenance
@@ -68,6 +71,8 @@ def assemble(source, dest, ports, full):
         head = "# myos " + " ".join(f"{k}={v}" for k, v in header.items())
         (dest / f"{arch}-index.txt").write_text(head + "\n" + "".join(rows[n] + "\n" for n in sorted(rows)))
         (dest / f"{arch}-packages.txt").write_text("".join(n + "\n" for n in sorted(rows)))
+    for name, info in provenance.items():
+        info["built_with"] = origins[name]
     (dest / "builds.json").write_text(json.dumps(provenance, sort_keys=True, indent=2) + "\n")
 
 

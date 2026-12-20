@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 import mirror
-from plan import ARCHES, OS, ROOT, closure, extended, git, order, recipes
+from plan import ARCHES, OS, ROOT, closure, extended, git, order, origin_file, recipes
 
 WORK = ROOT / "work"
 
@@ -70,8 +70,11 @@ def archive(name, arch):
 def build(name, arch):
     port = LOCAL[name]
     path = archive(name, arch)
+    origin = origin_file(name, arch, port)
     if path.exists():
         restore(path)
+        if not re.fullmatch("[a-f0-9]{40}", (OS / origin).read_text().strip()):
+            raise ValueError(f"invalid cached build revision for {name}")
     else:
         tools = port.get("PORT_HOST_TOOLS", "").split()
         if tools:
@@ -87,7 +90,11 @@ def build(name, arch):
     if not files or not all((OS / f).exists() for f in files):
         raise ValueError(f"incomplete outputs for {name} {arch}")
     if not path.exists():
-        save(path, files)
+        # The key may stay valid across OS commits. Preserve the checkout
+        # which compiled these bytes when another run tests them again.
+        (OS / origin).parent.mkdir(exist_ok=True)
+        (OS / origin).write_text(git(OS, "rev-parse", "HEAD") + "\n")
+        save(path, files + [str(origin)])
 
 
 def key(name, arch):

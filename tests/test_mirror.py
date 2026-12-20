@@ -41,7 +41,10 @@ class Mirror(unittest.TestCase):
     def fixture(self, arch, missing=None):
         lines = ["# myos release=1 commit=aaaaaaaa mlibc=1 modules=74 abi=96 per_package=1",
                  "unrelated 1234 0 abc irrelevant - abi=999"]
-        for port in self.ports.values():
+        for name, port in self.ports.items():
+            origin = self.root / plan.origin_file(name, arch, port)
+            origin.parent.mkdir(exist_ok=True)
+            origin.write_text("c" * 40 if arch == "aarch64" else self.rev)
             if "PORT_EXPORT" in port:
                 (self.root / "target" / port["PORT_EXPORT"].replace("{arch}", arch)).mkdir(exist_ok=True)
         for name in sorted(self.apps):
@@ -97,6 +100,8 @@ class Mirror(unittest.TestCase):
         release.assemble(self.parts(), dest, self.ports, True)
         metadata = json.loads((dest / "builds.json").read_text())
         self.assertEqual(metadata["rustc"]["myos"], self.rev)
+        self.assertEqual(metadata["rustc"]["built_with"]["aarch64"], "c" * 40)
+        self.assertEqual(metadata["rustc"]["built_with"]["x86_64"], self.rev)
         for arch in plan.ARCHES:
             self.assertEqual(set((dest / f"{arch}-packages.txt").read_text().split()), self.apps)
             self.assertTrue((dest / f"{arch}-webkitgtk.tar.zst").stat().st_size)
@@ -118,7 +123,7 @@ class Mirror(unittest.TestCase):
             sha = hashlib.sha256(archive.read_bytes()).hexdigest()
             (part / f"myos-{rev}-notices.md").write_text("licenses")
             (part / "builds.json").write_text(json.dumps({
-                name: dict(myos=rev, requires={"abi": "101"}, build={})
+                name: dict(myos=rev, built_with=rev, requires={"abi": "101"}, build={})
             }))
             (part / f"{arch}-index.txt").write_text(
                 "# myos release=2 commit=bbbbbbbb abi=101 per_package=1\n"

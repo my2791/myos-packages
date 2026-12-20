@@ -132,8 +132,11 @@ test all packages. A successful build on a push to main publishes
 `packages-<12-character commit>`. Only that job can write releases.
 The three architecture indices carry exact runtime dependency versions.
 The release includes the tested tarballs, any development prefixes,
-`builds.json` with each package's exact OS commit and requirements,
+`builds.json` with each package's OS requirements and commits,
 `SHA256SUMS`, the [notices](THIRD_PARTY_NOTICES.md) and license texts.
+In that manifest, `myos` identifies the checkout used to pack and test the
+app. The `built_with` map preserves the original build commit for each
+architecture, even on cache hits across compatible OS revisions.
 Conflicting versions of a shared runtime dependency stop publication.
 For reproducible checkout selection use the recorded commit with
 `scripts/prepare.sh`. Development prefixes can contain absolute build paths.

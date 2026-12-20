@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tarfile
 
-from plan import ARCHES, OS, ROOT, closure, git, order, recipes, requirements
+from plan import ARCHES, OS, ROOT, closure, git, order, origin_file, recipes, requirements
 
 
 def graph():
@@ -88,7 +88,9 @@ def export(arch):
     builds = {}
     for name in sorted(names | set((ROOT / "work/names").read_text().split())):
         port = local.get(name, {"PORT_REQUIRES": "abi=" + fields["abi"]})
-        builds[name] = dict(myos=rev, requires=requirements(port), build=requirements(port, True))
+        source = (OS / origin_file(name, arch, port)).read_text().strip() if name in local else rev
+        builds[name] = dict(myos=rev, built_with=source, requires=requirements(port),
+                            build=requirements(port, True))
         if "PORT_EXPORT" in port:
             prefix = port["PORT_EXPORT"].replace("{arch}", arch)
             subprocess.run(["tar", "-C", OS / "target", "--zstd", "-cf",

@@ -141,6 +141,11 @@ def resolve(ports, history):
     raise ValueError(f"no compatible myos build for {pending}")
 
 
+def origin_file(name, arch, port):
+    target = arch if port.get("PORT_ARCH_JOBS") == "1" else "all"
+    return Path("target/.myos-builds") / f"{target}-{name}"
+
+
 def extended(name):
     path = ROOT / "packages" / name / "extended.toml"
     return tomllib.loads(path.read_text()) if path.exists() else {}
