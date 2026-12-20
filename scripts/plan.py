@@ -158,8 +158,8 @@ def pattern(names, arch):
     packages = ",".join(sorted(names))
     if len(names) > 1:
         packages = "{" + packages + "}"
-    targets = "*" if arch == "all" else "{" + arch + ",all}"
-    return f"package-{packages}-{targets}"
+    targets = "{" + ",".join((*ARCHES, "all") if arch == "all" else (arch, "all")) + "}"
+    return f"port-v1-{packages}-{targets}-*"
 
 
 def matrices(ports, builds, changed=None, long=False, tests_only=False):

@@ -1,4 +1,6 @@
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -60,3 +62,41 @@ class PackageJobs(unittest.TestCase):
             log.write_text("TEST hello PASS")
             build.guest("aarch64", "app")
             self.assertTrue((self.root / "passed").is_file())
+
+    def test_base_only_rebuilds_changed_port_and_its_consumers(self):
+        ports = {n: dict(dir="ports/" + n, deps=deps)
+                 for n, deps in [("libc", []), ("consumer", ["libc"]), ("other", [])]}
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        listing = scripts / "ports.sh"
+        listing.write_text("""#!/bin/sh
+if [ "$1" = --build-list ]; then
+    for name in libc consumer other; do echo "$name ports/$name/build.sh"; done
+else
+    echo target/$2
+fi
+""")
+        listing.chmod(0o755)
+        for n in ports:
+            path = self.root / "ports" / n
+            path.mkdir(parents=True)
+            script = path / "build.sh"
+            script.write_text(f"#!/bin/sh\nmkdir -p target\necho {n} >> built\necho {n} > target/{n}\n")
+            script.chmod(0o755)
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+
+        git("init", "-q")
+        git("add", "ports", "scripts")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
+        with patch.object(build.mirror, "graph", return_value=(ports, set(), set(ports))), \
+             patch.object(build.mirror, "select"), patch.dict(build.os.environ, LEGACY_EXACT="false"):
+            build.base()
+            self.assertEqual((self.root / "built").read_text().splitlines(), list(ports))
+            shutil.rmtree(self.root / "target")
+            (self.root / "built").write_text("")
+            (self.root / "ports/libc/input").touch()
+            git("add", "ports")
+            build.base()
+            self.assertEqual((self.root / "built").read_text().splitlines(), ["libc", "consumer"])
+            self.assertEqual((self.root / "target/other").read_text(), "other\n")

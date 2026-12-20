@@ -1,5 +1,6 @@
 """Build declared outputs using the staged OS, with a cache per package."""
 import hashlib
+import json
 import os
 import re
 import runpy
@@ -10,6 +11,20 @@ import mirror
 from plan import ARCHES, OS, ROOT, closure, extended, git, order, origin_file, recipes
 
 WORK = ROOT / "work"
+SHARED = ["Dockerfile", "rust-toolchain.toml", "toolchain", "targets", "scripts", ".cargo"]
+
+
+def base_inputs(ports, names):
+    # Hash each port with its build dependencies. The OS revision stays in
+    # guest keys even when all the userspace binaries can be reused.
+    shared = git(OS, "ls-tree", "-r", "HEAD", "--", *SHARED)
+    deps = {n: p["deps"] for n, p in ports.items()}
+    inputs = {}
+    for name in sorted(names):
+        paths = [ports[n]["dir"] for n in sorted(closure(deps, [name]))]
+        files = git(OS, "ls-files", "--stage", "--", *paths)
+        inputs[name] = hashlib.sha256((shared + "\n" + files).encode()).hexdigest()
+    return inputs
 
 
 def run(*args, **kwargs):
@@ -30,24 +45,39 @@ def restore(path):
 
 
 def base():
+    ports, _, keep = mirror.graph()
+    inputs = base_inputs(ports, keep - LOCAL.keys())
     mirror.select()
-    # A previous job at the same OS revision may have needed a different
-    # set of ports. Keep the ones it already built, then fill the gaps.
     previous = WORK / "base.tar.zst"
+    manifest = "target/.base-inputs.json"
+    legacy = previous.exists() and os.environ.get("LEGACY_EXACT") == "true"
+    reused = {}
     if previous.exists():
-        run("tar", "--zstd", "--exclude=__pycache__", "-xf", previous)
-    files = []
+        if legacy:
+            # The previous format was cached by exact OS revision and port set.
+            run("tar", "--zstd", "--exclude=__pycache__", "-xf", previous)
+        else:
+            old = json.loads(output("tar", "--zstd", "-xOf", previous, manifest))
+            reused = {n: record for n, record in old.items() if inputs.get(n) == record["key"]}
+            paths = {path for record in reused.values() for path in record["files"]}
+            if paths:
+                run("tar", "--zstd", "-xf", previous, "-T", "-",
+                    input="".join(f + "\n" for f in sorted(paths)), text=True)
+    records = {}
     for entry in output("./scripts/ports.sh", "--build-list", "all").splitlines():
         name, script = entry.split()
         if name in LOCAL:
             continue
-        paths = output("./scripts/ports.sh", "--outputs", name).splitlines()
-        required = [p for p in paths if not p.endswith("-outputs")]
-        if not required or not all((OS / p).exists() for p in required):
+        if name in reused:
+            records[name] = reused[name]
+            continue
+        if not legacy:
             run("./" + script)
-            required = output("./scripts/ports.sh", "--outputs", name).splitlines()
-        files.extend(p for p in required if not p.endswith("-outputs") and (OS / p).exists())
-    save(WORK / "base.tar.zst", files)
+        paths = output("./scripts/ports.sh", "--outputs", name).splitlines()
+        files = [p for p in paths if not p.endswith("-outputs") and (OS / p).exists()]
+        records[name] = dict(key=inputs[name], files=files)
+    (OS / manifest).write_text(json.dumps(records))
+    save(previous, [manifest] + [p for record in records.values() for p in record["files"]])
 
 
 def outputs(name, arch):
@@ -244,7 +274,9 @@ if __name__ == "__main__":
     if mode == "test-key":
         report("key", test_key(*args, os.environ["REV"]))
     elif mode == "check":
-        _, _, keep = mirror.graph()
+        os_ports, _, keep = mirror.graph()
+        keys = base_inputs(os_ports, keep - LOCAL.keys())
+        report("base", "base-v3-" + hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest())
         report("ports", hashlib.sha256(" ".join(sorted(keep - LOCAL.keys())).encode()).hexdigest())
         for arch in ARCHES:
             print(arch, tests(arch))

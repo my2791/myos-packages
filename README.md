@@ -88,8 +88,8 @@ After the shared OS inputs are ready, each selected package runs the same
 prerequisites. For example, surf and webkitgtk-smoke can run in parallel
 once webkitgtk finishes, even while LLVM is still running.
 
-* **Build.** Restore the matching package archive, try a compatible
-  `prebuilt.toml` artifact if available, then compile only if needed.
+* **Build.** Look for the exact input key in the Actions cache and then
+  in prior workflow artifacts. Compile only when both miss.
   Each job validates its outputs. A missing prerequisite fails the
   consumer without starting a second copy of the prerequisite build.
 * **Test.** Boot myos for this package's named tests on each architecture.
@@ -144,12 +144,19 @@ CI caches each package's declared outputs. An optional `cache.sh` defines
 `myos_<name>_version_hash` and `myos_<name>_is_current` for precise keys
 and freshness checks. Use underscores in place of dashes in function names.
 
-A package with one output directory per architecture can supply a
-`prebuilt.toml` listing an earlier tested build. CI checks the staged
-recipe, dependency sources and toolchain against the reviewed input
-digest. If they differ, or GitHub reports that the archive is gone,
-CI builds from source. A bad SHA-256 or a service error stops the job.
-An imported build keeps its original OS revision.
+The cache is a fast local lookup. GitHub scopes a PR cache to its merge
+ref, so CI also uploads each package archive and passing guest result under
+its input key with the repository's default retention. After merge, main
+can reuse them directly. Cross-run imports require a successful Packages
+run on main or the exact merged head of a same-repository PR into main.
+CI checks GitHub's SHA-256 before extracting a download. Expired artifacts
+are misses. Corruption and service errors stop the job. The archive keeps
+the original build revision even when tested on a newer OS.
+
+The shared base tracks each OS port's sources, build dependencies and
+common tooling. When the set of ports or one of those inputs changes,
+CI can carry forward the unchanged ports from an earlier base. A new OS
+commit still invalidates guest passes.
 
 For each guest, prepare again and place the base and matching package
 archives in `work/`. Run `python3 scripts/build.py guest "$arch" "$name"`.
