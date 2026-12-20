@@ -6,11 +6,13 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build
 import prebuilt
+import plan
 
 
 class Prebuilt(unittest.TestCase):
@@ -60,11 +62,20 @@ class Prebuilt(unittest.TestCase):
                 prebuilt.restore(name, "aarch64", key, self.pin)
                 self.download.assert_not_called()
 
-    def test_reject_drift_and_corruption_before_unpacking(self):
+    def test_changed_or_expired_build_falls_back_to_source(self):
         key = "port-v1-webkitgtk-aarch64-" + "a" * 64
-        with self.assertRaisesRegex(ValueError, "inputs changed"):
-            prebuilt.restore("webkitgtk", "aarch64", key, dict(self.pin, inputs="changed"))
+        prebuilt.restore("webkitgtk", "aarch64", key, dict(self.pin, inputs="changed"))
         self.download.assert_not_called()
+        for code in (404, 410):
+            self.download.side_effect = HTTPError("url", code, "expired", {}, None)
+            prebuilt.restore("webkitgtk", "aarch64", key, self.pin)
+            self.assertFalse(build.archive("webkitgtk", "aarch64").exists())
+        self.download.side_effect = HTTPError("url", 503, "outage", {}, None)
+        with self.assertRaises(HTTPError):
+            prebuilt.restore("webkitgtk", "aarch64", key, self.pin)
+
+    def test_reject_corruption_before_unpacking(self):
+        key = "port-v1-webkitgtk-aarch64-" + "a" * 64
         self.download.side_effect = lambda _, dest: dest.write_bytes(b"bad")
         self.pin["aarch64"]["sha256"] = "f" * 64
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
@@ -74,6 +85,6 @@ class Prebuilt(unittest.TestCase):
     def test_pins_cover_all_targets(self):
         for path in prebuilt.ROOT.glob("packages/*/prebuilt.toml"):
             pin = tomllib.loads(path.read_text())
-            for arch in prebuilt.ARCHES:
+            for arch in plan.ARCHES:
                 self.assertRegex(pin[arch]["sha256"], r"^[a-f0-9]{64}$")
                 self.assertGreater(pin[arch]["id"], 0)

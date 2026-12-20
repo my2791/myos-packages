@@ -1,0 +1,140 @@
+name: Package
+on:
+  workflow_call:
+    inputs:
+      package:
+        type: string
+        required: true
+      spec:
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: read
+env:
+  PACKAGE: ${{ inputs.package }}
+  REV: ${{ fromJSON(inputs.spec).rev }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.spec).build }}
+    name: Build or reuse (${{ matrix.arch }})
+    timeout-minutes: 360
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          rev: ${{ env.REV }}
+          names: ${{ fromJSON(inputs.spec).names }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: base-${{ env.REV }}
+          path: work
+      - uses: actions/download-artifact@v7
+        if: matrix.pattern != ''
+        with:
+          pattern: ${{ matrix.pattern }}
+          path: work
+          merge-multiple: true
+      - name: Check prerequisites and calculate build inputs
+        id: inputs
+        run: python3 scripts/build.py key "$PACKAGE" "$ARCH"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: work/${{ matrix.arch }}-${{ inputs.package }}.tar.zst
+      - name: Look for a compatible previous build
+        if: steps.cache.outputs.cache-hit != 'true' && hashFiles(format('packages/{0}/prebuilt.toml', inputs.package)) != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.inputs.outputs.key }}
+        run: python3 scripts/prebuilt.py "$PACKAGE" "$ARCH" "$CACHE_KEY"
+      - name: Build missing outputs
+        id: compile
+        if: steps.cache.outputs.cache-hit != 'true' && hashFiles(format('work/{0}-{1}.tar.zst', matrix.arch, inputs.package)) == ''
+        run: python3 scripts/build.py package "$PACKAGE" "$ARCH"
+      - name: Validate the package archive
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          COMPILED: ${{ steps.compile.outcome }}
+        run: |
+          python3 scripts/build.py verify "$PACKAGE" "$ARCH"
+          if [ "$CACHE_HIT" = true ]; then
+            result="reused cached build"
+          elif [ "$COMPILED" = success ]; then
+            result="built from source"
+          else
+            result="restored verified artifact"
+          fi
+          echo "$PACKAGE ($ARCH) $result" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ inputs.package }}-${{ matrix.arch }}
+          path: work/${{ matrix.arch }}-${{ inputs.package }}.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+
+  test:
+    needs: build
+    if: fromJSON(inputs.spec).test[0] != null
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.spec).test }}
+    name: Test (${{ matrix.arch }}) ${{ matrix.group }}
+    timeout-minutes: 360
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/davide-matasci/myos-ci:latest
+      options: -e HOME=/root --device /dev/kvm
+    env:
+      ARCH: ${{ matrix.arch }}
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ${{ matrix.pattern }}
+          path: work
+          merge-multiple: true
+      - id: inputs
+        name: Identify this guest test and its dependencies
+        env:
+          NAMES: ${{ fromJSON(inputs.spec).names }}
+        run: python3 scripts/build.py test-key "$PACKAGE" "$ARCH" "$GROUP"
+      - uses: actions/cache@v4
+        id: passed
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: work/passed
+      - uses: ./.github/actions/setup
+        if: steps.passed.outputs.cache-hit != 'true'
+        with:
+          rev: ${{ env.REV }}
+          names: ${{ fromJSON(inputs.spec).names }}
+      - uses: actions/download-artifact@v7
+        if: steps.passed.outputs.cache-hit != 'true'
+        with:
+          name: base-${{ env.REV }}
+          path: work
+      - name: Reuse a previous pass
+        if: steps.passed.outputs.cache-hit == 'true'
+        run: echo "$PACKAGE ($ARCH) reused a passing guest test" >> "$GITHUB_STEP_SUMMARY"
+      - name: Boot myos and run this package's tests
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: python3 scripts/build.py guest "$ARCH" "$PACKAGE" "$GROUP"

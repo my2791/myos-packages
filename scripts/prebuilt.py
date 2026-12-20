@@ -1,4 +1,4 @@
-"""Import a tested build into the normal package cache, or stop on a mismatch."""
+"""Import a tested build into the normal package cache, when the inputs still match."""
 import hashlib
 import os
 from pathlib import Path
@@ -8,11 +8,12 @@ import shutil
 import sys
 import tempfile
 import tomllib
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
 
 import build
-from plan import ARCHES, OS, ROOT, closure, git, origin_file, recipes
+from plan import OS, ROOT, closure, git, origin_file, recipes
 
 
 def inputs(name):
@@ -45,12 +46,19 @@ def restore(name, arch, key, pin):
     if not re.fullmatch("[a-f0-9]{40}", pin["myos"]):
         raise ValueError("invalid build revision")
     if pin["inputs"] != inputs(name):
-        raise ValueError(f"{name}: build inputs changed, refusing to reuse or automatically rebuild")
+        print(f"{name}: build inputs changed since the archived build")
+        return
     if build.archive(name, arch).is_file():
         return  # build.py checks the cached stamp and outputs next.
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "artifact.zip"
-        download(artifact["id"], path)
+        try:
+            download(artifact["id"], path)
+        except HTTPError as exc:
+            if exc.code not in (404, 410):
+                raise
+            print(f"{name}: artifact {artifact['id']} unavailable (HTTP {exc.code})")
+            return
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != artifact["sha256"]:
                 raise ValueError(f"{name}: artifact digest mismatch")
@@ -78,18 +86,7 @@ def restore(name, arch, key, pin):
 
 
 if __name__ == "__main__":
-    name, arch, *key = sys.argv[1:]
+    name, arch, key = sys.argv[1:]
     build.LOCAL = recipes()
-    if key:
-        pin = ROOT / "packages" / name / "prebuilt.toml"
-        restore(name, arch, key[0], tomllib.loads(pin.read_text()))
-    else:
-        # The ordinary dependency walker builds missing intermediate nodes.
-        # A pinned dependency must always arrive from its own package job.
-        graph = {n: set(p.get("PORT_DEPS", "").split()) & build.LOCAL.keys()
-                 for n, p in build.LOCAL.items()}
-        for dep in closure(graph, [name]) - {name}:
-            if (ROOT / "packages" / dep / "prebuilt.toml").exists():
-                for target in ARCHES if arch == "all" else [arch]:
-                    if not build.archive(dep, target).is_file():
-                        raise ValueError(f"missing prebuilt dependency {dep} ({target})")
+    pin = ROOT / "packages" / name / "prebuilt.toml"
+    restore(name, arch, key, tomllib.loads(pin.read_text()))

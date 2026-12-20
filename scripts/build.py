@@ -31,14 +31,22 @@ def restore(path):
 
 def base():
     mirror.select()
+    # A previous job at the same OS revision may have needed a different
+    # set of ports. Keep the ones it already built, then fill the gaps.
+    previous = WORK / "base.tar.zst"
+    if previous.exists():
+        run("tar", "--zstd", "--exclude=__pycache__", "-xf", previous)
     files = []
     for entry in output("./scripts/ports.sh", "--build-list", "all").splitlines():
         name, script = entry.split()
         if name in LOCAL:
             continue
-        run("./" + script)
-        files.extend(p for p in output("./scripts/ports.sh", "--outputs", name).splitlines()
-                     if not p.endswith("-outputs") and (OS / p).exists())
+        paths = output("./scripts/ports.sh", "--outputs", name).splitlines()
+        required = [p for p in paths if not p.endswith("-outputs")]
+        if not required or not all((OS / p).exists() for p in required):
+            run("./" + script)
+            required = output("./scripts/ports.sh", "--outputs", name).splitlines()
+        files.extend(p for p in required if not p.endswith("-outputs") and (OS / p).exists())
     save(WORK / "base.tar.zst", files)
 
 
@@ -67,7 +75,7 @@ def archive(name, arch):
     return WORK / f"{target}-{name}.tar.zst"
 
 
-def build(name, arch):
+def build(name, arch, *, verify=False):
     port = LOCAL[name]
     path = archive(name, arch)
     origin = origin_file(name, arch, port)
@@ -75,6 +83,8 @@ def build(name, arch):
         restore(path)
         if not re.fullmatch("[a-f0-9]{40}", (OS / origin).read_text().strip()):
             raise ValueError(f"invalid cached build revision for {name}")
+    elif verify:
+        raise FileNotFoundError(f"missing package archive: {path}")
     else:
         tools = port.get("PORT_HOST_TOOLS", "").split()
         if tools:
@@ -105,10 +115,11 @@ def key(name, arch):
     for dep in order(deps):
         if dep not in inputs or dep == name:
             continue
-        # Deeper graphs can have intermediate nodes beyond the first wave.
-        for target in (ARCHES if arch == "all" and LOCAL[dep].get("PORT_ARCH_JOBS") == "1" else [arch]):
+        split = LOCAL[dep].get("PORT_ARCH_JOBS") == "1"
+        targets = ARCHES if split and arch == "all" else [arch if split else "all"]
+        for target in targets:
             environment(target)
-            build(dep, target)
+            build(dep, target, verify=True)
             with archive(dep, target).open("rb") as stream:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())
     environment(arch)
@@ -117,9 +128,21 @@ def key(name, arch):
         if not re.fullmatch("[0-9a-f]{64}", value):
             raise ValueError(f"{name}: undefined key {value}")
     else:
-        digest.update(git(OS, "rev-parse", "HEAD").encode())
+        # A new kernel commit alone doesn't change a userspace link.
+        os_deps = sorted(set(LOCAL[name].get("PORT_DEPS", "").split()) - LOCAL.keys())
+        if os_deps:
+            hashes = output("sh", "-eu", "-c", """
+                ROOT=$PWD
+                . scripts/myos-c-userspace-lib.sh
+                for dep do myos_dep_hash "$dep"; done
+            """, "inputs", *os_deps)
+            if not hashes or "dep-hash-unknown:" in hashes:
+                raise ValueError(f"missing OS build inputs for {name}: {hashes}")
+            digest.update(hashes.encode())
+        digest.update(git(OS, "ls-files", "--stage", "--", "Dockerfile", "rust-toolchain.toml",
+                          "scripts/myos-c-userspace-lib.sh", "toolchain/newlib/tool-wrappers.sh").encode())
         for path in sorted((OS / "packages" / name).rglob("*")):
-            if path.is_file() and path.name not in ("README.md", "test.sh"):
+            if path.is_file() and path.name not in ("README.md", LOCAL[name].get("PORT_TEST"), "extended.toml"):
                 digest.update(path.relative_to(OS).as_posix().encode() + b"\0")
                 digest.update(hashlib.sha256(path.read_bytes()).digest())
         value = digest.hexdigest()
@@ -157,15 +180,38 @@ def tests(arch, owner="", group=""):
     return want
 
 
-def guest(arch, owner="", group=""):
+def test_key(name, arch, group, rev):
+    # The same archive is used for every guest of an arch-independent package.
+    # Include the entire local dependency closure, but no unrelated packages.
+    digest = hashlib.sha256()
+    for dep in sorted(LOCAL):
+        digest.update(dep.encode() + b"\0")
+        with archive(dep, arch).open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
+        digest.update((ROOT / "packages" / dep / "port.env").read_bytes())
+    test = LOCAL[name].get("PORT_TEST")
+    if test:
+        digest.update((ROOT / "packages" / name / test).read_bytes())
+    digest.update(str(extended(name)).encode())
+    return f"passed-v1-{name}-{arch}-{group}-{rev}-{digest.hexdigest()}"
+
+
+def stage(arch):
+    environment(arch)
     restore(WORK / "base.tar.zst")
     for name in LOCAL:
         restore(archive(name, arch))
     mirror.select()
+    # Missing inputs must never trigger another package's build while testing.
+    os.environ["MYOS_CI_MIRRORS"] = arch
+
+
+def guest(arch, owner, group=""):
+    stage(arch)
     spec = extended(owner)[group] if group else {}
     selected = tests(arch, owner, group)
-    if not selected and group:
-        raise ValueError(f"empty test group {group}")
+    if not selected:
+        raise ValueError(f"no tests selected for {owner} {group}")
     board = "uefi" if arch == "x86_64" else arch
     if arch == "x86_64":
         os.environ["MYOS_X86_ACCEL"] = "kvm"
@@ -173,7 +219,7 @@ def guest(arch, owner="", group=""):
     for k, var in (("memory", "MYOS_X86_MEM"), ("disk", "MYOS_SCRATCH_GIB")):
         if k in spec:
             os.environ[var] = str(spec[k])
-    tags = ",".join(selected) or "packages"
+    tags = ",".join(selected)
     run("sh", "-e", "-o", "pipefail", "-c",
         'cargo run -- "$1" test --tags "$2" --skip alpine-disk --budget "$3" 2>&1 | tee ../boot.log',
         "guest", board, tags, str(spec.get("budget", 110)))
@@ -181,17 +227,25 @@ def guest(arch, owner="", group=""):
     for test in selected + spec.get("expect", []):
         if f"TEST {test} PASS" not in log:
             raise ValueError(f"missing guest result: {test}")
-    if not group:
-        mirror.export(arch)
+    (WORK / "passed").write_text("passed\n")
+
+
+def report(field, value):
+    with open(os.getenv("GITHUB_OUTPUT", "/dev/stdout"), "a") as out:
+        print(f"{field}={value}", file=out)
 
 
 if __name__ == "__main__":
     os.environ["MYOS_CI_REGISTRY_PUSH"] = "false"
     ports = recipes()
-    LOCAL = {name: ports[name] for name in (WORK / "names").read_text().split()}
     mode, *args = sys.argv[1:]
-    if mode == "check":
-        mirror.graph()
+    names = os.environ["NAMES"] if mode == "test-key" else (WORK / "names").read_text()
+    LOCAL = {name: ports[name] for name in names.split()}
+    if mode == "test-key":
+        report("key", test_key(*args, os.environ["REV"]))
+    elif mode == "check":
+        _, _, keep = mirror.graph()
+        report("ports", hashlib.sha256(" ".join(sorted(keep - LOCAL.keys())).encode()).hexdigest())
         for arch in ARCHES:
             print(arch, tests(arch))
         for name in LOCAL:
@@ -200,16 +254,18 @@ if __name__ == "__main__":
     elif mode == "base":
         base()
     elif mode == "guest":
-        environment(args[0])
         guest(*args)
+    elif mode == "pack":
+        arch, = args
+        stage(arch)
+        run("cargo", "run", "--", "packages")
+        mirror.export(arch)
     else:
         name, arch = args
         environment(arch)
         if mode == "key":
-            value = key(name, arch)
-            with open(os.getenv("GITHUB_OUTPUT", "/dev/stdout"), "a") as out:
-                print("key=" + value, file=out)
-        elif mode == "package":
-            build(name, arch)
+            report("key", key(name, arch))
+        elif mode in ("package", "verify"):
+            build(name, arch, verify=mode == "verify")
         else:
             raise ValueError(mode)

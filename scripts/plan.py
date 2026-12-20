@@ -151,31 +151,50 @@ def extended(name):
     return tomllib.loads(path.read_text()) if path.exists() else {}
 
 
-def matrices(ports, builds, changed=None, long=False):
-    result = {k: [] for k in ("base", "roots", "rest", "guest", "extended")}
-    graph = {n: set(p.get("PORT_DEPS", "").split()) & ports.keys() for n, p in ports.items()}
-    sequence = order(graph)
-    order({n: set(p.get("PORT_RDEPS", "").split()) & ports.keys() for n, p in ports.items()})
-    for rev, names in builds.items():
-        if changed is not None:
-            groups = components(links({n: ports[n] for n in names}))
-            names = [n for group in groups if changed.intersection(group) for n in group]
+def pattern(names, arch):
+    """The exact output artifacts for this job, including shared builds."""
+    if not names:
+        return ""
+    packages = ",".join(sorted(names))
+    if len(names) > 1:
+        packages = "{" + packages + "}"
+    targets = "*" if arch == "all" else "{" + arch + ",all}"
+    return f"package-{packages}-{targets}"
+
+
+def matrices(ports, builds, changed=None, long=False, tests_only=False):
+    graph = links(ports)
+    order(graph)  # A cycle across build, runtime or test edges would deadlock CI.
+    deps = {n: set(p.get("PORT_DEPS", "").split()) & ports.keys() for n, p in ports.items()}
+    selected = set(ports)
+    if changed is not None:
+        users = {n: {p for p in ports if n in graph[p]} for n in ports}
+        affected = changed if tests_only else closure(users, changed)
+        selected = closure(graph, affected)
+    result = {"base": [], "packages": {}, "pack": []}
+    for rev, group in builds.items():
+        names = selected.intersection(group)
         if not names:
             continue
         base = dict(rev=rev, names=" ".join(sorted(names)))
         result["base"].append(base)
-        for name in sequence:
-            if name not in names:
-                continue
+        for name in sorted(names):
             port = ports[name]
+            needed = closure(graph, [name])
+            build_deps = closure(deps, [name]) - {name}
             arches = ARCHES if port.get("PORT_ARCH_JOBS") == "1" else ("all",)
-            for arch in arches:
-                job = dict(**base, name=name, arch=arch)
-                result["rest" if graph[name] else "roots"].append(job)
+            build = [dict(arch=a, pattern=pattern(build_deps, a)) for a in arches]
+            test = []
+            if port.get("PORT_TEST") or port.get("PORT_TEST_ALSO"):
+                test = [dict(arch=a, group="", pattern=pattern(needed, a)) for a in ARCHES]
             if long:
                 for tag, spec in extended(name).items():
-                    result["extended"].append(dict(**base, name=name, tag=tag, arch=spec["arch"]))
-        result["guest"].extend(dict(**base, arch=a) for a in ARCHES)
+                    arch = spec["arch"]
+                    test.append(dict(arch=arch, group=tag, pattern=pattern(needed, arch)))
+            result["packages"][name] = dict(rev=rev, names=" ".join(sorted(needed)),
+                                             build=build, test=test)
+        for arch in ARCHES:
+            result["pack"].append(dict(**base, arch=arch, pattern=pattern(names, arch)))
     return result
 
 
@@ -195,12 +214,15 @@ if __name__ == "__main__":
             ref = "FETCH_HEAD"
     builds = resolve(ports, candidates(repo, ref))
     changed = None
+    tests_only = False
     base = os.getenv("PR_BASE")
     if base:
         paths = git(ROOT, "diff", "--name-only", base + "...HEAD").splitlines()
         if paths and all(p.startswith("packages/") and p.split("/")[1] in ports for p in paths):
             changed = {p.split("/")[1] for p in paths}
-    plan = matrices(ports, builds, changed, os.getenv("EXTENDED") == "true")
+            tests_only = all(p.split("/", 2)[-1] in (ports[p.split("/")[1]].get("PORT_TEST"), "extended.toml")
+                             for p in paths)
+    plan = matrices(ports, builds, changed, os.getenv("EXTENDED") == "true", tests_only)
     print(json.dumps(plan, indent=2))
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:

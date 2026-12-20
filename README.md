@@ -28,7 +28,7 @@ the OS from source. Use the OS mirror for system upgrades.
 
 ## Add a package
 
-Create `packages/<name>/`. Supply a build script, a guest test and the
+Create `packages/<name>/`. Supply a build script, an optional guest test and the
 [myos port descriptor](https://github.com/davide-matasci/myos/blob/master/docs/ports.md).
 Keep sources, fetch scripts, patches and any cache logic beside the
 descriptor. Use simple single-line assignments. For example, a static
@@ -56,6 +56,11 @@ under `target/`. `PORT_CHECK_FILES` lists required archive members and
 accepts globs and `{arch}`. Include third-party license notices for new
 upstreams.
 
+Run `python3 scripts/workflow.py` after adding or removing a package or
+changing its dependencies. GitHub reads `needs` before it runs any job.
+The script writes those edges into the workflow from the descriptors.
+The planner tests check that the generated jobs are current.
+
 ### Compatibility
 
 `PORT_REQUIRES` is per package. `abi=N` is a minimum native syscall table
@@ -76,7 +81,28 @@ Resolution fails when a connected group has no compatible checkout.
 PRs can test a same-named branch of the OS repository. Published builds
 always start at master.
 
-### Build and test
+### CI
+
+After the shared OS inputs are ready, each selected package runs the same
+[workflow](.github/workflows/package.yml). A package waits for its declared
+prerequisites. For example, surf and webkitgtk-smoke can run in parallel
+once webkitgtk finishes, even while LLVM is still running.
+
+* **Build.** Restore the matching package archive, try a compatible
+  `prebuilt.toml` artifact if available, then compile only if needed.
+  Each job validates its outputs. A missing prerequisite fails the
+  consumer without starting a second copy of the prerequisite build.
+* **Test.** Boot myos for this package's named tests on each architecture.
+  Reuse a previous pass for the same OS revision, architecture, test
+  script, test group, package and dependency archives. Packages without
+  guest tests skip this step. Failed tests never create a pass record.
+
+A package-only PR selects changed packages, their consumers and the
+prerequisites needed to run them. A test-only edit selects its owners
+and prerequisites. Independent packages can finish even if another
+package fails. A shared change selects all packages.
+
+### Local build and test
 
 Use Linux with Python 3.11+, the tools from the myos CI image, and the
 host toolchain, components and targets in the resolved OS
@@ -101,7 +127,8 @@ Preparation stages recipes in a disposable checkout's Git index so a
 source archive can carry them. A recipe's `scripts/*.sh` also goes into
 the OS's `scripts/` directory. Existing paths cannot be overwritten.
 The base job builds the OS inputs in dependency order. Repeat preparation
-in a clean workspace at the same absolute path for each package job.
+in a clean workspace at the same absolute path for each package job,
+using that package's `names` and `rev` from the plan.
 Put `base.tar.zst` and any prerequisite archives under `work/`, then run
 
 ```sh
@@ -117,21 +144,15 @@ CI caches each package's declared outputs. An optional `cache.sh` defines
 `myos_<name>_version_hash` and `myos_<name>_is_current` for precise keys
 and freshness checks. Use underscores in place of dashes in function names.
 
-A package can pin a previously tested build in `prebuilt.toml` to prevent
-an automatic CI rebuild. This applies to single-prefix, per-architecture
-packages. CI checks the staged recipe, transitive dependency sources and
-toolchain against the reviewed input digest. On a cache miss it verifies
-the pinned GitHub artifact ZIP by SHA-256 before importing the prefix.
-The original OS revision is preserved. An input mismatch, missing archive
-or invalid digest stops the job. Local source builds remain available.
-
-These pins refer to retained workflow artifacts. If both a cache and its
-artifact expire, supply a verified replacement or deliberately remove the
-pin to allow a source build. Review any changes to the build inputs before
-updating a pin. The normal package checks and guest tests still run.
+A package with one output directory per architecture can supply a
+`prebuilt.toml` listing an earlier tested build. CI checks the staged
+recipe, dependency sources and toolchain against the reviewed input
+digest. If they differ, or GitHub reports that the archive is gone,
+CI builds from source. A bad SHA-256 or a service error stops the job.
+An imported build keeps its original OS revision.
 
 For each guest, prepare again and place the base and matching package
-archives in `work/`. Run `python3 scripts/build.py guest "$arch"`.
+archives in `work/`. Run `python3 scripts/build.py guest "$arch" "$name"`.
 Use KVM for x86_64. Each package's tests run by name in QEMU.
 `PORT_TEST_ALSO` adds OS test names. Monthly and optional manual
 `extended` runs include the extra boots specified by package-local
@@ -140,8 +161,8 @@ budget in minutes and any additional expected results or resource limits.
 
 ## Releases
 
-A package-only PR tests the affected dependency groups. Shared changes
-test all packages. A successful build on a push to main publishes
+On a push to main, the release job packs the verified outputs without
+booting another guest. A successful run publishes
 `packages-<12-character commit>`. Only that job can write releases.
 The three architecture indices carry exact runtime dependency versions.
 The release includes the tested tarballs, any development prefixes,
