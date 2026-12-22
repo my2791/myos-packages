@@ -30,17 +30,6 @@ self_built_std() {
 	/bin/std/thread && /bin/std/fs
 }
 
-# And its ripgrep, a std program over the PCRE2 built there, has both
-# engines (ports/ripgrep/test.sh): a backreference is PCRE2's alone.
-self_built_rg() {
-	printf 'foobar\nabab\nabcd\n' > /tmp/rgs
-	out=$(/bin/coreutils/rg --no-config --no-mmap -P '(ab)\1' /tmp/rgs)
-	n=$(/bin/coreutils/rg --no-config --no-mmap -c ab /tmp/rgs)
-	echo "$out $n"
-	rm -f /tmp/rgs
-	[ "$out" = abab ] && [ "$n" = 2 ]
-}
-
 # And its mlibc, the dynamic linker and the shared libc: the tests' own
 # dynamic program starts through them, loads an object and unloads it
 # (user/c-mlibc/test.sh).
@@ -51,5 +40,4 @@ self_built_dl() {
 t booted_self_built booted_self_built
 t self_built_https self_built_https
 t self_built_std self_built_std
-t self_built_rg self_built_rg
 t self_built_dl self_built_dl

@@ -2,7 +2,7 @@
 [self-host]
 arch = "x86_64"
 budget = 45
-expect = ["booted_self_built", "self_built_https", "self_built_std", "self_built_rg", "self_built_dl"]
+expect = ["booted_self_built", "self_built_https", "self_built_std", "self_built_dl"]
 
 [toolchain]
 arch = "x86_64"

@@ -14,6 +14,8 @@ at `/mnt` for large apps and use a fresh app root for each mirror.
 
 ```sh
 mirror=https://github.com/my2791/myos-packages/releases/download/TAG
+get-myos -r /mnt/apps -m "$mirror" ripgrep
+run-myos -r /mnt/apps ripgrep:rg --version
 get-myos -r /mnt/apps -m "$mirror" rustc
 run-myos -r /mnt/apps rustc:cargo --version
 get-myos -r /mnt/apps -m "$mirror" tinyx surf
@@ -153,6 +155,14 @@ CI checks GitHub's SHA-256 before extracting a download. Expired artifacts
 are misses. Corruption and service errors stop the job. The archive keeps
 the original build revision even when tested on a newer OS.
 
+For the move out of myos, CI first checks the previous base, then the
+public OS port registry. It compares the old recipe with the staged build
+files and evaluates the old stamp against current dependency outputs before
+accepting an archive. For registry imports without a recorded build commit,
+`built_with` is null and `verified_against` names the OS source snapshot
+used to verify the inputs. Existing consumers can match their former keys
+when libraries move from the base to individual package jobs.
+
 The shared base tracks each OS port's sources, build dependencies and
 common tooling. When the set of ports or one of those inputs changes,
 CI can carry forward the unchanged ports from an earlier base. A new OS
@@ -161,7 +171,8 @@ commit still invalidates guest passes.
 For each guest, prepare again and place the base and matching package
 archives in `work/`. Run `python3 scripts/build.py guest "$arch" "$name"`.
 Use KVM for x86_64. Each package's tests run by name in QEMU.
-`PORT_TEST_ALSO` adds OS test names. Monthly and optional manual
+`PORT_TEST_ALSO` adds OS test names. A test with a host helper can set
+`PORT_HOST=host.sh` and list loopback TCP ports in `PORT_TEST_FORWARD`. Monthly and optional manual
 `extended` runs include the extra boots specified by package-local
 `extended.toml` files. Each section names a test tag, target architecture,
 budget in minutes and any additional expected results or resource limits.

@@ -125,3 +125,36 @@ cp {source} target/{n}
             build.base()
             self.assertEqual((self.root / "built").read_text().splitlines(), ["other"])
             self.assertEqual((self.root / "target/other").read_text(), "second")
+
+            # A formerly bundled port must be handed off, never restored
+            # over an output produced by an independent package job.
+            self.local["other"] = {}
+            shutil.rmtree(self.root / "target")
+            (self.root / "built").write_text("")
+            build.base()
+            self.assertFalse((self.root / "target/other").exists())
+            self.assertEqual((self.root / "prior/target/other").read_text(), "second")
+            self.assertEqual((self.root / "built").read_text(), "")
+
+    def test_consumer_can_match_before_and_after_library_moves(self):
+        lib = self.local.pop("lib")
+        with patch.object(build, "restore"), patch.object(build, "output", return_value="outputs:lib:abc"), \
+             patch.object(build, "git", return_value="old helper"):
+            old = build.key("app", "aarch64")
+        self.local["lib"] = lib
+        with patch.object(build, "git", return_value="new helper"), \
+             patch.object(build, "output", return_value="outputs:lib:abc") as outputs:
+            def replay():
+                return build.key("app", "aarch64", former=["lib"], library=("new", "old"))
+            self.assertEqual(replay(), old)
+            outputs.return_value = "outputs:lib:changed"
+            self.assertNotEqual(replay(), old)
+
+    def test_host_changes_invalidate_guest_pass(self):
+        self.local["app"].update(PORT_HOST="host.sh", PORT_TEST_INPUTS="server.py")
+        for filename in ("host.sh", "server.py"):
+            (self.test_script.parent / filename).write_text("initial")
+        for filename in ("host.sh", "server.py"):
+            old = build.test_key("app", "aarch64", "", "rev")
+            (self.test_script.parent / filename).write_text("changed")
+            self.assertNotEqual(build.test_key("app", "aarch64", "", "rev"), old)

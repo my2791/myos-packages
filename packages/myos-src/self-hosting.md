@@ -135,8 +135,8 @@ ones that library vendors, and the sysroot the programs then link
 app's own libraries, which build scripts are compiled against. The
 `std` of the mlibc flavour is the rustc app's.
 
-ripgrep (`/bin/coreutils/rg`) is built over that `std` by its port's
-script (`ports/ripgrep/build.sh`), with PCRE2's library, C against
+The optional ripgrep binary (`target/rg-<arch>-unknown-myos`) is built over that `std` by its port's
+script (`packages/ripgrep/build.sh`), with PCRE2's library, C against
 newlib, built before it (`packages/pcre2/build.sh`). Its tree is the
 package's (`target/ripgrep-src`, as `prepare.sh` left it where the
 package was built, with the four crates it takes patched in

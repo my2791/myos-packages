@@ -8,6 +8,7 @@ case "$rev" in *[!0-9a-f]*) exit 1 ;; esac
 [ "${#rev}" = 40 ]
 mkdir -p work
 mkdir work/myos
+mkdir -p work/myos/packages
 git init -q work/myos
 git -C work/myos fetch --depth=1 --no-tags "${MYOS_REPO:-https://github.com/davide-matasci/myos.git}" "$rev"
 git -C work/myos checkout -q --detach FETCH_HEAD
