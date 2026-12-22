@@ -80,3 +80,10 @@ class Planner(unittest.TestCase):
                          {"", "self-host", "toolchain", "toolchain-rust"})
         self.assertEqual([j["arch"] for j in jobs["myos-src"]["build"]], ["all"])
         self.assertEqual(set(jobs["myos-src"]["names"].split()), plan.closure(graph, ["myos-src"]))
+
+    def test_combined_apps_have_distinct_command_paths(self):
+        # run-myos binds a whole missing directory. Two apps providing
+        # bin/coreutils would hide one another in the full heap smoke.
+        ports = plan.recipes()
+        self.assertIn(":bin/coreutils", ports["coreutils"]["PORT_FILES"])
+        self.assertIn(":bin/custom/rg", ports["ripgrep"]["PORT_FILES"])

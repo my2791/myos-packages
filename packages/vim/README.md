@@ -11,8 +11,6 @@ myos libgloss + static ncurses termcap for `x86_64` / `aarch64` / `riscv64`.
 | `prepare.sh` | rsync → `target/vim-myos-build`, install `config.h` / stubs |
 | `build.sh` | Cross-compile → `target/vim-<arch>-unknown-none` (links `packages/ncurses`) |
 
-Thin wrappers: `scripts/fetch-vim.sh`, `scripts/build-vim.sh`.
-
 ## Config choice
 
 `config.h` is **hand-written** for freestanding myos (not host `./configure`).

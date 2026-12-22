@@ -12,8 +12,6 @@ newlib + myos libgloss **userspace BSD sockets** (`/net`) + static ncurses +
 | `prepare.sh` | rsync → `target/lynx-myos-build`, install `lynx_cfg.h` / stubs |
 | `build.sh` | Cross-compile → `target/lynx-<arch>-unknown-none` |
 
-Thin wrappers: `scripts/fetch-lynx.sh`, `scripts/build-lynx.sh`.
-
 ## Config choice
 
 `lynx_cfg.h` is **hand-written** for freestanding myos (not host `./configure`),

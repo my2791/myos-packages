@@ -35,7 +35,7 @@ feature set on nightly-2026-07-26.
 
 ## Runtime / kernel
 
-- The ELF is `/bin/coreutils/rg` (its own file, not a name of the uutils multicall)
+- The ELF is `/bin/custom/rg` (its own file, not a name of the uutils multicall)
 - Its ~721-page PT_LOAD span is within the loader's cap (`MAX_ELF_PAGES`, `kernel/src/user/mod.rs`)
 
 ## Runtime fixes (myos std + ignore)

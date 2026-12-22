@@ -22,9 +22,6 @@ myos libgloss + static zlib for `x86_64` / `aarch64` / `riscv64`.
 | `include/` | Headers newlib lacks (`sys/statvfs.h`, `netinet/tcp.h`) |
 | `myos_stubs.c` / `myos_compat.h` | What libgloss has no honest implementation for (`prctl`, `sync_file_range`, `statvfs`) + compile-only definitions |
 
-Thin wrappers: `scripts/fetch-git.sh`, `scripts/build-git.sh` (and
-`scripts/fetch-zlib.sh` / `scripts/build-zlib.sh`).
-
 ## Limits
 
 Built with (see `config.mak`):
