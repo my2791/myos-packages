@@ -66,14 +66,17 @@ def import_port(name, arch, key):
         if not git(OS, "ls-tree", REFERENCE, "--", directory):
             return False
         data = subprocess.check_output(["git", "archive", REFERENCE, "--", "packages", "user",
-                                        "scripts", "ports", "toolchain", "targets",
+                                        "scripts", "toolchain", "targets",
                                         "rust-toolchain.toml", "Dockerfile"], cwd=OS)
         subprocess.run(["tar", "-xf", "-"], cwd=old, input=data, check=True)
         if sources(old / directory) != sources(OS / directory):
             return False
         # Compute the old recipe's key using *today's* toolchain and
         # dependency outputs. A changed header or library must still miss.
-        for path in ("Dockerfile", "rust-toolchain.toml", "ports/sbase/trunctfdf2.c",
+        # Some stamps hash OS port sources directly, bypassing myos_dep_hash.
+        # Keep the paths relative to the reference tree for myos_hash.
+        shutil.copytree(OS / "ports", old / "ports")
+        for path in ("Dockerfile", "rust-toolchain.toml",
                      "toolchain/std/lib.sh", "toolchain/newlib/tool-wrappers.sh"):
             if (old / path).read_bytes() != (OS / path).read_bytes():
                 return False
