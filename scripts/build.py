@@ -57,6 +57,15 @@ def base():
             if paths:
                 run("tar", "--zstd", "-xf", previous, "-T", "-",
                     input="".join(f + "\n" for f in sorted(paths)), text=True)
+            # Ports which became packages are checked separately by their
+            # own jobs. Never overlay these files on the current OS base.
+            moved = sorted(old.keys() & LOCAL.keys())
+            if moved:
+                prior = WORK / "prior"
+                prior.mkdir(exist_ok=True)
+                paths = sorted({f for n in moved for f in old[n]["files"]})
+                run("tar", "--zstd", "-C", prior, "-xf", previous, "-T", "-",
+                    input="".join(f + "\n" for f in paths), text=True)
     records = {}
     for entry in output("./scripts/ports.sh", "--build-list", "all").splitlines():
         name, script = entry.split()
@@ -104,7 +113,7 @@ def build(name, arch, *, verify=False):
     origin = origin_file(name, arch, port)
     if path.exists():
         restore(path)
-        if not re.fullmatch("[a-f0-9]{40}", (OS / origin).read_text().strip()):
+        if not re.fullmatch("(?:verified:)?[a-f0-9]{40}", (OS / origin).read_text().strip()):
             raise ValueError(f"invalid cached build revision for {name}")
     elif verify:
         raise FileNotFoundError(f"missing package archive: {path}")
@@ -130,9 +139,13 @@ def build(name, arch, *, verify=False):
         save(path, files + [str(origin)])
 
 
-def key(name, arch):
-    restore(WORK / "base.tar.zst")
-    deps = {n: set(p.get("PORT_DEPS", "").split()) & LOCAL.keys() for n, p in LOCAL.items()}
+def key(name, arch, *, former=(), library=None):
+    # Replaying a pre-split key happens after the normal key step has
+    # restored and checked every dependency in this directory.
+    if library is None:
+        restore(WORK / "base.tar.zst")
+    local = LOCAL.keys() - set(former)
+    deps = {n: set(p.get("PORT_DEPS", "").split()) & local for n, p in LOCAL.items()}
     inputs = closure(deps, [name])
     digest = hashlib.sha256()
     for dep in order(deps):
@@ -142,7 +155,8 @@ def key(name, arch):
         targets = ARCHES if split and arch == "all" else [arch if split else "all"]
         for target in targets:
             environment(target)
-            build(dep, target, verify=True)
+            if library is None:
+                build(dep, target, verify=True)
             with archive(dep, target).open("rb") as stream:
                 digest.update(hashlib.file_digest(stream, "sha256").digest())
     environment(arch)
@@ -152,7 +166,7 @@ def key(name, arch):
             raise ValueError(f"{name}: undefined key {value}")
     else:
         # A new kernel commit alone doesn't change a userspace link.
-        os_deps = sorted(set(LOCAL[name].get("PORT_DEPS", "").split()) - LOCAL.keys())
+        os_deps = sorted(set(LOCAL[name].get("PORT_DEPS", "").split()) - local)
         if os_deps:
             hashes = output("sh", "-eu", "-c", """
                 ROOT=$PWD
@@ -162,8 +176,11 @@ def key(name, arch):
             if not hashes or "dep-hash-unknown:" in hashes:
                 raise ValueError(f"missing OS build inputs for {name}: {hashes}")
             digest.update(hashes.encode())
-        digest.update(git(OS, "ls-files", "--stage", "--", "Dockerfile", "rust-toolchain.toml",
-                          "scripts/myos-c-userspace-lib.sh", "toolchain/newlib/tool-wrappers.sh").encode())
+        shared = git(OS, "ls-files", "--stage", "--", "Dockerfile", "rust-toolchain.toml",
+                     "scripts/myos-c-userspace-lib.sh", "toolchain/newlib/tool-wrappers.sh")
+        if library:
+            shared = shared.replace(*library)
+        digest.update(shared.encode())
         for path in sorted((OS / "packages" / name).rglob("*")):
             if path.is_file() and path.name not in ("README.md", LOCAL[name].get("PORT_TEST"), "extended.toml"):
                 digest.update(path.relative_to(OS).as_posix().encode() + b"\0")
@@ -177,7 +194,7 @@ def environment(arch):
         raise ValueError(arch)
     for n in LOCAL:
         var = "MYOS_" + re.sub("[^A-Z0-9]", "_", n.upper()) + "_ARCHES"
-        os.environ[var] = arch if arch != "all" else " ".join(ARCHES)
+        os.environ[var] = arch if arch != "all" and LOCAL[n].get("PORT_ARCH_JOBS") == "1" else " ".join(ARCHES)
 
 
 def tests(arch, owner="", group=""):
@@ -190,7 +207,9 @@ def tests(arch, owner="", group=""):
     for name in names:
         port = ports[name]
         if not group:
-            want.extend(LOCAL[name].get("PORT_TEST_ALSO", "").split())
+            # A test moved into a dependency already runs in its own job.
+            want.extend(t for t in LOCAL[name].get("PORT_TEST_ALSO", "").split()
+                        if "pkg" not in tests[t])
         if port["test"]:
             text = (OS / port["dir"] / port["test"]).read_text()
             for line in text.splitlines():
@@ -215,6 +234,9 @@ def test_key(name, arch, group, rev):
     test = LOCAL[name].get("PORT_TEST")
     if test:
         digest.update((ROOT / "packages" / name / test).read_bytes())
+    for dep, port in sorted(LOCAL.items()):
+        for path in (port.get("PORT_HOST", "") + " " + port.get("PORT_TEST_INPUTS", "")).split():
+            digest.update((ROOT / "packages" / dep / path).read_bytes())
     digest.update(str(extended(name)).encode())
     return f"passed-v1-{name}-{arch}-{group}-{rev}-{digest.hexdigest()}"
 
@@ -232,6 +254,7 @@ def stage(arch):
 def guest(arch, owner, group=""):
     stage(arch)
     spec = extended(owner)[group] if group else {}
+    os.environ["MYOS_TEST_FORWARD"] = LOCAL[owner].get("PORT_TEST_FORWARD", "")
     selected = tests(arch, owner, group)
     if not selected:
         raise ValueError(f"no tests selected for {owner} {group}")
@@ -269,7 +292,7 @@ if __name__ == "__main__":
     elif mode == "check":
         _, _, keep = mirror.graph()
         keys = base_inputs(keep - LOCAL.keys())
-        report("base", "base-v3-" + hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest())
+        report("base", "base-v4-" + hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest())
         report("ports", hashlib.sha256(" ".join(sorted(keep - LOCAL.keys())).encode()).hexdigest())
         for arch in ARCHES:
             print(arch, tests(arch))

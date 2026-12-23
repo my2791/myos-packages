@@ -60,7 +60,7 @@ step "PCRE2" sh packages/pcre2/fetch.sh
 # built for the system the build runs on, rustc's own target, on mlibc: the
 # libc crate gets that flavour too (the patch std's copy and rustc's
 # have), beside the newlib one ripgrep itself is built with.
-step "ripgrep" sh ports/ripgrep/prepare.sh
+step "ripgrep" sh packages/ripgrep/prepare.sh
 libc_crate="$(echo target/patched-crates/libc-[0-9]*)"
 if [ ! -d "$libc_crate/src/new/mlibc" ]; then
   step "the libc crate's mlibc flavour" patch -d "$libc_crate" -p1 -s -F0 -i "$ROOT/toolchain/std/patches/libc-myos.patch"

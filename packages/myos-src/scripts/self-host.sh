@@ -30,7 +30,7 @@
 # Then the std programs (user/std/build.sh: /bin/std), and before them
 # the std they link: Rust's library with myos in it, built from source for
 # <arch>-unknown-myos (toolchain/std, `-Z build-std`). And ripgrep
-# (ports/ripgrep/build.sh), a std program with C in it: PCRE2, built
+# (packages/ripgrep/build.sh), a std program with C in it: PCRE2, built
 # before it (packages/pcre2/build.sh) against newlib.
 #
 # Then mlibc, the second C library (toolchain/mlibc/build.sh: meson, with
@@ -146,7 +146,7 @@ echo "self-host: std and the std programs built in $(($(date +%s) - t1)) s"
 
 echo "self-host: building ripgrep for $arch-unknown-myos"
 t1=$(date +%s)
-sh ports/ripgrep/build.sh > target/ripgrep-build.log 2>&1 \
+sh packages/ripgrep/build.sh > target/ripgrep-build.log 2>&1 \
 	|| { tail -n 40 target/ripgrep-build.log >&2; exit 1; }
 echo "self-host: ripgrep built in $(($(date +%s) - t1)) s"
 

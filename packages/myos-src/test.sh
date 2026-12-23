@@ -96,6 +96,17 @@ PY
 if [ "$(uname -m)" = x86_64 ]; then
 	t -t net,heavy,disk,self-host,exec,self -w 1200 self_sources self_sources
 fi
+# And its ripgrep, a std program over the PCRE2 built there, has both
+# engines (packages/ripgrep/test.sh): a backreference is PCRE2's alone.
+self_built_rg() {
+	printf 'foobar\nabab\nabcd\n' > /tmp/rgs
+	out=$($SELF_SRC/target/rg-x86_64-unknown-myos --no-config --no-mmap -P '(ab)\1' /tmp/rgs)
+	n=$($SELF_SRC/target/rg-x86_64-unknown-myos --no-config --no-mmap -c ab /tmp/rgs)
+	echo "$out $n"
+	rm -f /tmp/rgs
+	[ "$out" = abab ] && [ "$n" = 2 ]
+}
+
 # The kernel itself, with every module and no_std program (http among
 # them, over the LibreSSL and the newlib the script builds first), the C
 # programs and ports against that newlib, the std programs over a std
@@ -122,6 +133,7 @@ self_kernel() {
 		mlibc-x86_64/lib/libc.a mlibc-x86_64/shared/ld.so; do
 		[ -s $SELF_SRC/target/$sk_f ] || { echo "no target/$sk_f"; return 1; }
 	done
+	self_built_rg || return 1
 	sk_fs=$SELF_SRC/target/initramfs-x86_64.cpio.zst
 	[ -s $sk_fs ] || { echo "no $sk_fs"; return 1; }
 	# In place of the booted slot's kernel and initramfs, with their
@@ -150,7 +162,6 @@ self_kernel() {
 		echo "$(sha256sum $SELF_SRC/target/ubase-login-x86_64-unknown-none | cut -d' ' -f1) /bin/ubase/login"
 		echo "$(sha256sum $SELF_SRC/target/curl-x86_64-unknown-none | cut -d' ' -f1) /bin/custom/curl"
 		echo "$(sha256sum $SELF_SRC/target/get-myos-x86_64-unknown-none | cut -d' ' -f1) /bin/etc/get-myos"
-		echo "$(sha256sum $SELF_SRC/target/rg-x86_64-unknown-myos | cut -d' ' -f1) /bin/coreutils/rg"
 		echo "$(sha256sum $SELF_SRC/target/mlibc-x86_64/shared/ld.so | cut -d' ' -f1) /lib/ld.so"
 		echo "$(sha256sum $SELF_SRC/target/mlibc-x86_64/shared/libc.so | cut -d' ' -f1) /lib/libc.so"
 	} > /boot/boot/self-built

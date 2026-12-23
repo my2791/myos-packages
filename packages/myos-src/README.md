@@ -29,7 +29,7 @@ GiB under the tree's `target/`.
 | `target/newlib-src` | newlib's source, the C library of the C userspace, as `toolchain/newlib/fetch.sh` and `patch.sh` leave it (the pinned release with libgloss/myos in it), without its history |
 | `target/mlibc-src`, `target/mlibc-compiler-rt` | mlibc's source, the second C library, as `toolchain/mlibc/fetch.sh` and `patch.sh` leave it (the pinned tag with its meson subprojects in place and the myos sysdeps installed), without its history, and the compiler-rt builtins its build compiles |
 | `target/libressl-src` | LibreSSL's source, which `http` links (`user/tls`), as `ports/libressl/fetch.sh` leaves it: the pinned release with the myos patch, and its stamp |
-| `target/ripgrep-src`, `target/patched-crates`, `target/pcre2-src` | ripgrep's source as `ports/ripgrep/prepare.sh` leaves it (the myos profile and patches, its lock file), the four crates it takes patched (`errno`, `libc`, `rustix`, `getrandom`), and the library sources of PCRE2, which it links |
+| `target/ripgrep-src`, `target/patched-crates`, `target/pcre2-src` | ripgrep's source as `packages/ripgrep/prepare.sh` leaves it (the myos profile and patches, its lock file), the four crates it takes patched (`errno`, `libc`, `rustix`, `getrandom`), and the library sources of PCRE2, which it links |
 | `target/rust-std-patch` | Rust's library with myos in it, which the `std` of the std programs is built from: the pinned nightly's `rust-src` as `toolchain/std/patches/wire-myos.py` patches it, with the crates it vendors |
 
 The crates are fetched from crates.io when the package is built,
@@ -67,7 +67,7 @@ the library vendors in place of crates.io), and the std programs over it
 sysroot they link, `target/myos-sysroot`, has the rustc app's own
 libraries by a symbolic link: what build scripts are compiled against.
 
-Then ripgrep (`ports/ripgrep/build.sh`: `/bin/coreutils/rg`), a std
+Then ripgrep (`packages/ripgrep/build.sh`: `target/rg-<arch>-unknown-myos`), a std
 program with C in it: PCRE2's library first (`packages/pcre2/build.sh`,
 against newlib), then `cargo build` in `target/ripgrep-src` with the
 crates of `vendor/`.

@@ -87,9 +87,10 @@ def download(item, dest):
 def restore(key, dest):
     # Base artifacts also carry the resolved revision for intra-run routing.
     # Across runs the selected OS build inputs alone determine compatibility.
-    base = key.startswith("base-")
+    base = key.startswith("base-") or key == "previous-base"
     for item in candidates(None if base else key):
-        if base and not re.fullmatch(r"base-[0-9a-f]{40}-" + re.escape(key), item["name"]):
+        suffix = r"base-v[34]-[0-9a-f]{64}" if key == "previous-base" else re.escape(key)
+        if base and not re.fullmatch(r"base-[0-9a-f]{40}-" + suffix, item["name"]):
             continue
         run = api(f"actions/runs/{item['workflow_run']['id']}")
         if trusted(run) and download(item, dest):
@@ -168,5 +169,10 @@ if __name__ == "__main__":
     if not hit and package:
         ports = recipes()
         build.LOCAL = {n: ports[n] for n in (ROOT / "work/names").read_text().split()}
-        hit = migrate(*package, key, dest)
+        if not (OS / "packages" / package[0] / "cache.sh").exists():
+            from import_port import previous_key
+            previous = previous_key(*package)
+            hit = bool(previous and restore(previous, dest))
+        if not hit:
+            hit = migrate(*package, key, dest)
     build.report("hit", str(hit).lower())

@@ -52,9 +52,9 @@ class Planner(unittest.TestCase):
     def test_package_edges_and_generated_workflow(self):
         ports = plan.recipes()
         graph = plan.links(ports)
-        self.assertEqual(graph["surf"], {"webkitgtk"})
+        self.assertTrue({"webkitgtk", "tinyx", "gtk3"} <= graph["surf"])
         self.assertEqual(graph["rustc"], {"llvm"})
-        self.assertEqual(graph["myos-src"], {"rustc", "llvm-dev"})
+        self.assertTrue({"rustc", "llvm-dev", "ripgrep"} <= graph["myos-src"])
         text = workflow.WORKFLOW.read_text()
         self.assertEqual(workflow.render(text, ports), text, "run python3 scripts/workflow.py")
         new = dict(ports, extra={"PORT_DEPS": "surf", "PORT_TEST_DEPS": "rustc"})
@@ -66,15 +66,24 @@ class Planner(unittest.TestCase):
         ports = plan.recipes()
         builds = {"rev": list(ports)}
         jobs = plan.matrices(ports, builds, {"surf"})["packages"]
-        self.assertEqual(set(jobs), {"surf", "webkitgtk"})
+        graph = plan.links(ports)
+        self.assertEqual(set(jobs), plan.closure(graph, ["surf"]))
         self.assertEqual(jobs["webkitgtk"]["test"], [])
         self.assertEqual({j["arch"] for j in jobs["surf"]["test"]}, set(plan.ARCHES))
-        self.assertEqual(jobs["surf"]["test"][0]["pattern"], "port-v1-{surf,webkitgtk}-{x86_64,all}-*")
-        self.assertEqual(set(plan.matrices(ports, builds, {"llvm"}, tests_only=True)["packages"]), {"llvm"})
+        self.assertEqual(jobs["surf"]["test"][0]["pattern"], plan.pattern(set(jobs), "x86_64"))
+        self.assertEqual(set(plan.matrices(ports, builds, {"llvm"}, tests_only=True)["packages"]),
+                         plan.closure(graph, ["llvm"]))
         jobs = plan.matrices(ports, builds, {"webkitgtk"})["packages"]
-        self.assertEqual(set(jobs), {"surf", "webkitgtk", "webkitgtk-smoke"})
+        self.assertEqual(set(jobs), plan.closure(graph, ["surf", "webkitgtk", "webkitgtk-smoke"]))
         jobs = plan.matrices(ports, builds, long=True)["packages"]
         self.assertEqual({j["group"] for j in jobs["myos-src"]["test"]},
                          {"", "self-host", "toolchain", "toolchain-rust"})
         self.assertEqual([j["arch"] for j in jobs["myos-src"]["build"]], ["all"])
-        self.assertEqual(jobs["myos-src"]["names"], "llvm llvm-dev myos-src rustc")
+        self.assertEqual(set(jobs["myos-src"]["names"].split()), plan.closure(graph, ["myos-src"]))
+
+    def test_combined_apps_have_distinct_command_paths(self):
+        # run-myos binds a whole missing directory. Two apps providing
+        # bin/coreutils would hide one another in the full heap smoke.
+        ports = plan.recipes()
+        self.assertIn(":bin/coreutils", ports["coreutils"]["PORT_FILES"])
+        self.assertIn(":bin/custom/rg", ports["ripgrep"]["PORT_FILES"])

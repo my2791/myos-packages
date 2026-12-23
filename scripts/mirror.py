@@ -60,8 +60,10 @@ def export(arch):
     out.mkdir(exist_ok=True)
     index = f"{arch}-index.txt"
     header, *rows = (src / index).read_text().splitlines()
-    if not header.startswith("# myos ") or "per_package=1" not in header.split():
+    if not header.startswith("# myos ") or ("per_package=1" not in header.split() and names):
         raise ValueError("expected a per-package index")
+    if "per_package=1" not in header.split():
+        header += " per_package=1"
     fields = dict(w.split("=", 1) for w in header.split()[2:])
     if not rev.startswith(fields["commit"]):
         raise ValueError("different OS build")
@@ -91,6 +93,8 @@ def export(arch):
         source = (OS / origin_file(name, arch, port)).read_text().strip() if name in local else rev
         builds[name] = dict(myos=rev, built_with=source, requires=requirements(port),
                             build=requirements(port, True))
+        if source.startswith("verified:"):
+            builds[name].update(built_with=None, verified_against=source.split(":")[1])
         if "PORT_EXPORT" in port:
             prefix = port["PORT_EXPORT"].replace("{arch}", arch)
             subprocess.run(["tar", "-C", OS / "target", "--zstd", "-cf",

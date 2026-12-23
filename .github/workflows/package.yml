@@ -13,6 +13,7 @@ permissions:
   pull-requests: read
   contents: read
 env:
+  PYTHONDONTWRITEBYTECODE: "1"
   PACKAGE: ${{ inputs.package }}
   REV: ${{ fromJSON(inputs.spec).rev }}
 
@@ -68,9 +69,21 @@ jobs:
           GIT_CONFIG_KEY_0: safe.directory
           GIT_CONFIG_VALUE_0: ${{ github.workspace }}
         run: python3 scripts/reuse.py "$CACHE_KEY" "$ARCH-$PACKAGE.tar.zst" "$PACKAGE" "$ARCH"
+      - uses: actions/download-artifact@v7
+        if: matrix.arch == 'all' && steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
+        with:
+          pattern: prior-${{ env.REV }}
+          path: work
+          merge-multiple: true
+      - name: Import matching outputs from the OS before the split
+        id: prior
+        if: steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
+        env:
+          CACHE_KEY: ${{ steps.inputs.outputs.key }}
+        run: python3 scripts/import_port.py "$PACKAGE" "$ARCH" "$CACHE_KEY"
       - name: Build missing outputs
         id: compile
-        if: steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true' && steps.prior.outputs.hit != 'true'
         run: python3 scripts/build.py package "$PACKAGE" "$ARCH"
       - name: Validate the package archive
         env:

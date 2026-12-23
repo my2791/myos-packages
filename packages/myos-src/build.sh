@@ -32,8 +32,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck source=scripts/myos-c-userspace-lib.sh
 . "$ROOT/scripts/myos-c-userspace-lib.sh"
 . "$HERE/cache.sh"
-# shellcheck source=ports/ripgrep/versions.env
-. "$ROOT/ports/ripgrep/versions.env"
+# shellcheck source=packages/ripgrep/versions.env
+. "$ROOT/packages/ripgrep/versions.env"
 
 if myos_myos_src_is_current; then
   echo "myos-src up to date"
@@ -102,7 +102,7 @@ port_tree limine-src LICENSE limine.c limine-bios-hdd.h .version
 # ripgrep: its tree as prepare.sh leaves it (the myos profile and patches,
 # the lock file its crates are vendored by, below), the crates it takes
 # from target/patched-crates, and PCRE2's library sources.
-"$ROOT/ports/ripgrep/prepare.sh" >/dev/null
+"$ROOT/packages/ripgrep/prepare.sh" >/dev/null
 port_tree ripgrep-src
 for crate in errno libc rustix getrandom; do
   (cd "$ROOT/target/patched-crates" && port_tree patched-crates "$crate"-[0-9]*)
@@ -113,7 +113,7 @@ done
 # one ripgrep itself is built with.
 (cd "$OUT"/target/patched-crates/libc-[0-9]* \
   && patch -p1 -s --no-backup-if-mismatch -F0 -i "$ROOT/toolchain/std/patches/libc-myos.patch")
-"$(myos_port_dir pcre2)/fetch.sh" >/dev/null
+"$ROOT/packages/pcre2/fetch.sh" >/dev/null
 port_tree pcre2-src LICENCE.md src
 
 echo "==> myos-src: Rust's library"
@@ -134,7 +134,7 @@ cargo vendor --versioned-dirs "$@" -s target/ripgrep-src/Cargo.toml vendor >"$OU
   || { tail -20 "$OUT/.vendor.log" >&2; exit 1; }
 # pcre2-sys with the build script ripgrep's prepare.sh gives it (the
 # prebuilt PCRE2), whatever the registry's copy had when it was vendored.
-python3 - "vendor/pcre2-sys-$PCRE2_SYS_VERSION" "$ROOT/ports/ripgrep/pcre2-sys-build.rs" <<'PY'
+python3 - "vendor/pcre2-sys-$PCRE2_SYS_VERSION" "$ROOT/packages/ripgrep/pcre2-sys-build.rs" <<'PY'
 import hashlib, json, shutil, sys
 
 crate, build_rs = sys.argv[1:]
