@@ -37,6 +37,8 @@ class Planner(unittest.TestCase):
         ports = plan.recipes()
         server = ports["tinyx"]
         version = plan.user_abis(server)["netfs"]
+        # The rustc package also ships static Cargo, whose curl uses socketpair.
+        self.assertEqual(plan.user_abis(ports["rustc"]), {"netfs": version})
         for n in ("dwm", "x11-libs", "x11-xft", "x11-fonts", "st", "dmenu"):
             self.assertEqual(plan.user_abis(ports[n]), {})
         for caps in ({"abi": "999"}, {"abi": "999", "netfs": str(int(version) + 1)}):

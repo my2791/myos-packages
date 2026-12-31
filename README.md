@@ -187,8 +187,9 @@ the original build revision even when tested on a newer OS.
 For the netfs transition, `migration.toml` pins reviewed artifact IDs from
 one successful main run. The migration PR exercises those packages, the
 listed consumers and their dependencies on all three architectures.
-The publication run still covers the complete graph, including CPython,
-which needs a fresh build for its built-in socket module. The pinned
+The publication run still covers the complete graph. CPython's built-in
+socket module and the static Cargo executable in the `rustc` package
+need fresh builds against the new socket implementation. The pinned
 packages must hit the exact cache or pass migration. Missing artifacts,
 changed OS build inputs and failed validation stop the job before compilation.
 For a package supplying a new protocol implementation, the recipe's

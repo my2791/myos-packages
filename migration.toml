@@ -3,17 +3,17 @@
 # are immutable. Only the reviewed recipe and OS build inputs may use them.
 run = 51295798220
 source = "2265b0e20605a9a9b595fd2e2c399a6d5550226e"
-recipes = "8a2ad96810df6bb5e980ee7d33a0dbf96e23428d"
+recipes = "8e230c51d9381ac15e1744488efa4103f3ca9008"
 inputs = "1130ea1e1aacd93804fa602af0c39dbb45525ae70f4f94d38b979bb1e70acfd2"
 
 # Exercise the migrated archives, the X session and small protocol consumers
-# on this PR. CPython embeds the old socket implementation and needs a real
-# rebuild in the maintainer's full publication run.
+# on this PR. CPython and rustc's static Cargo embed the old socket code.
+# Leave both packages for fresh builds in the full publication run.
 check = ["dwm", "glib-tools", "nginx", "openssl", "os-test", "surf", "tcc",
          "tinyx", "webkitgtk-smoke", "x11-smoke"]
 
-# Static libraries and data have no embedded netfs client. The font tools,
-# CMake and compiler executables do not implement the socket offer protocol.
+# Static libraries and data have no embedded netfs client. CMake's Qt
+# autogen worker uses socketpair via libuv. Revisit before enabling Qt.
 # The old X listener is outside the new outputs. The compiler SDK itself
 # must be replaced from the new base before it receives the new requirement.
 [artifacts]
@@ -24,7 +24,6 @@ gtk3 = { all = 17648169304 }
 image-libs = { all = 17647368859 }
 libsoup = { all = 17649035127 }
 llvm = { aarch64 = 17649056921, riscv64 = 17649171647, x86_64 = 17648008896 }
-rustc = { aarch64 = 17648068870, riscv64 = 17650041063, x86_64 = 17649288636 }
 webkitgtk = { aarch64 = 17650900106, riscv64 = 17650287536, x86_64 = 17649638984 }
 x11-libs = { all = 17647660951 }
 x11-xft = { all = 17648652118 }

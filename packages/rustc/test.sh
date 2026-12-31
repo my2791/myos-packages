@@ -51,3 +51,13 @@ rustc_cargo() {
 	esac
 }
 t -t net,heavy,disk,exec,dl rustc_cargo rustc_cargo
+# Exercise curl's socketpair without contacting crates.io. The guest test
+# server returns 404 for /cargo/config.json. Cargo must reach that response.
+rustc_cargo_http() {
+	rustc_root || return 1
+	out=$(CARGO_HOME=/tmp/disk/cargo-http CARGO_NET_OFFLINE=false CARGO_NET_RETRY=0 \
+		run-myos -r $DISK_APPS rustc:cargo search --index sparse+http://10.0.2.2:8766/cargo/ probe 2>&1) && return 1
+	echo "$out"
+	echo "$out" | grep -Fq 'config.json not found'
+}
+t -t net,heavy,disk,exec rustc_cargo_http rustc_cargo_http
