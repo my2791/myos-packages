@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import mirror
-from plan import ARCHES, OS, ROOT, closure, extended, git, order, origin_file, recipes
+from plan import ARCHES, OS, ROOT, closure, extended, git, order, origin_file, recipes, user_abis
 
 WORK = ROOT / "work"
 SHARED = ["Dockerfile", "rust-toolchain.toml", "toolchain", "targets", "scripts", ".cargo"]
@@ -139,6 +139,15 @@ def build(name, arch, *, verify=False):
         save(path, files + [str(origin)])
 
 
+def package_key(name, arch, value, port):
+    # A custom stamp need not hash port.env. Never relabel a binary from
+    # another protocol generation, even when the file inputs are identical.
+    protocols = user_abis(port)
+    if protocols:
+        value = hashlib.sha256((value + json.dumps(protocols, sort_keys=True)).encode()).hexdigest()
+    return f"port-v1-{name}-{arch}-{value}"
+
+
 def key(name, arch, *, former=(), library=None):
     # Replaying a pre-split key happens after the normal key step has
     # restored and checked every dependency in this directory.
@@ -148,6 +157,8 @@ def key(name, arch, *, former=(), library=None):
     deps = {n: set(p.get("PORT_DEPS", "").split()) & local for n, p in LOCAL.items()}
     inputs = closure(deps, [name])
     digest = hashlib.sha256()
+    custom = (OS / "packages" / name / "cache.sh").exists()
+    flavour = "compile" if LOCAL[name].get("PORT_LIBRARY") == "1" else ""
     for dep in order(deps):
         if dep not in inputs or dep == name:
             continue
@@ -157,10 +168,24 @@ def key(name, arch, *, former=(), library=None):
             environment(target)
             if library is None:
                 build(dep, target, verify=True)
-            with archive(dep, target).open("rb") as stream:
-                digest.update(hashlib.file_digest(stream, "sha256").digest())
+            if library is not None:
+                # Replay the old archive key only when importing a pre-split build.
+                with archive(dep, target).open("rb") as stream:
+                    digest.update(hashlib.file_digest(stream, "sha256").digest())
+            elif not custom:
+                # Hash what a recipe consumes, excluding timestamps, the
+                # build origin and stamps from the transport archive.
+                piece = f"{dep}:{target}" if split else dep
+                value = output("sh", "-eu", "-c", """
+                    ROOT=$PWD
+                    . scripts/myos-c-userspace-lib.sh
+                    myos_outputs_hash_files "$1" "$2"
+                """, "outputs", piece, flavour)
+                if not re.fullmatch("[0-9a-f]{64}", value):
+                    raise ValueError(f"{name}: missing outputs for {piece}")
+                digest.update(f"{piece}:{value}\n".encode())
     environment(arch)
-    if (OS / "packages" / name / "cache.sh").exists():
+    if custom:
         value = cache(name, "version_hash")
         if not re.fullmatch("[0-9a-f]{64}", value):
             raise ValueError(f"{name}: undefined key {value}")
@@ -171,8 +196,9 @@ def key(name, arch, *, former=(), library=None):
             hashes = output("sh", "-eu", "-c", """
                 ROOT=$PWD
                 . scripts/myos-c-userspace-lib.sh
-                for dep do myos_dep_hash "$dep"; done
-            """, "inputs", *os_deps)
+                flavour=$1; shift
+                for dep do myos_dep_hash "$dep" "$flavour"; done
+            """, "inputs", flavour, *os_deps)
             if not hashes or "dep-hash-unknown:" in hashes:
                 raise ValueError(f"missing OS build inputs for {name}: {hashes}")
             digest.update(hashes.encode())
@@ -186,7 +212,7 @@ def key(name, arch, *, former=(), library=None):
                 digest.update(path.relative_to(OS).as_posix().encode() + b"\0")
                 digest.update(hashlib.sha256(path.read_bytes()).digest())
         value = digest.hexdigest()
-    return f"port-v1-{name}-{arch}-{value}"
+    return package_key(name, arch, value, LOCAL[name])
 
 
 def environment(arch):

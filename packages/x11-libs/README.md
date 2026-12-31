@@ -50,19 +50,21 @@ functions; `build.sh` writes it.
   the locale's Compose file exists (with no `XMODIFIERS`, the default), and
   fails otherwise: there is no input method server. dmenu needs it; st
   retries with `@im=local`.
-- `/bin/etc/x11_smoke`: the boot test (`test.sh`, full mode). With no X
-  server on myos yet, it is both ends: a stand-in server on
-  `/tmp/.X11-unix/X5` that answers the connection setup and the handful of
-  requests `XOpenDisplay` and a window's round trip send, and a libX11
-  client that checks the screen it was given and creates, names and maps a
-  window, which the server checks it received. The display has its lock
-  without the client calling `XInitThreads()`: Xlib's constructor did, as
-  upstream's does by default. Then four of the client's threads intern 50
-  atoms each on its one display at once: 200 atoms, all different, each
-  reply to the thread that asked.
+
+## Testing
+
+The separate `x11-smoke` package runs `/bin/etc/x11_smoke`. It includes a stand-in server on
+`/tmp/.X11-unix/X5` that answers the connection setup and the handful of
+requests `XOpenDisplay` and a window's round trip send, and a libX11
+client that checks the screen it was given and creates, names and maps a
+window, which the server checks it received. The display has its lock
+without the client calling `XInitThreads()`: Xlib's constructor did, as
+upstream's does by default. Then four of the client's threads intern 50
+atoms each on its one display at once: 200 atoms, all different, each
+reply to the thread that asked.
 
 ## Not yet
 
 - The other locales' data (`/lib/X11/locale`): nothing on myos sets a
-  locale other than C (no `LANG`).
+locale other than C (no `LANG`).
 - IPv6 displays, XKB.

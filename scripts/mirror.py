@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tarfile
 
-from plan import ARCHES, OS, ROOT, closure, git, order, origin_file, recipes, requirements
+from plan import ARCHES, OS, ROOT, closure, git, order, origin_file, recipes, requirements, user_abis
 
 
 def graph():
@@ -37,10 +37,16 @@ def select():
         path.rename(path.with_suffix(".disabled"))
 
 
-def check_archive(path, required):
+def check_archive(path, required, needs):
     missing = {"app", *required}
     with tarfile.open(path, "r|gz") as tar:
         for item in tar:
+            if item.name == "app":
+                if not item.isfile():
+                    raise ValueError(f"{path.name}: expected a regular app manifest")
+                lines = tar.extractfile(item).read().decode().splitlines()
+                if [line for line in lines if line.startswith("requires ")] != ["requires " + " ".join(needs)]:
+                    raise ValueError(f"{path.name}: manifest requirements disagree with index")
             if (item.isfile() and item.size) or item.issym() or item.islnk():
                 missing -= {pattern for pattern in missing if fnmatch.fnmatchcase(item.name, pattern)}
             if not missing:
@@ -84,12 +90,15 @@ def export(arch):
         expected = p.get("PORT_REQUIRES", "abi=" + fields["abi"]).split()
         if needs != expected:
             raise ValueError(f"bad ABI requirements for {name}")
-        check_archive(path, p.get("PORT_CHECK_FILES", "").replace("{arch}", arch).split())
+        check_archive(path, p.get("PORT_CHECK_FILES", "").replace("{arch}", arch).split(), needs)
         shutil.copyfile(path, out / filename)
     (out / index).write_text(header + "\n" + "".join(entries[n] + "\n" for n in sorted(names)))
     builds = {}
     for name in sorted(names | set((ROOT / "work/names").read_text().split())):
         port = local.get(name, {"PORT_REQUIRES": "abi=" + fields["abi"]})
+        for interface, version in user_abis(port).items():
+            if fields.get(interface) != version:
+                raise ValueError(f"{name} requires {interface}={version}, incompatible OS image")
         source = (OS / origin_file(name, arch, port)).read_text().strip() if name in local else rev
         builds[name] = dict(myos=rev, built_with=source, requires=requirements(port),
                             build=requirements(port, True))

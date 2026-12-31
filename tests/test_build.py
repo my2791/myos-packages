@@ -15,7 +15,7 @@ class PackageJobs(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.local = {"lib": {}, "app": {"PORT_ARCH_JOBS": "1", "PORT_TEST": "test.sh",
+        self.local = {"lib": {}, "app": {"PORT_REQUIRES": "abi=96", "PORT_ARCH_JOBS": "1", "PORT_TEST": "test.sh",
                                           "PORT_DEPS": "lib"}}
         self.enterContext(patch.multiple(build, ROOT=self.root, OS=self.root, WORK=self.root,
                                          LOCAL=self.local, create=True))
@@ -26,6 +26,27 @@ class PackageJobs(unittest.TestCase):
             build.archive(name, "aarch64").write_bytes(name.encode())
         self.test_script = self.root / "packages/app/test.sh"
         self.test_script.write_text("test 1")
+
+    def test_custom_key_splits_only_declared_protocols(self):
+        def key(needs):
+            return build.package_key("app", "all", "original", {"PORT_REQUIRES": needs})
+        self.assertEqual(key("abi=96"), "port-v1-app-all-original")
+        self.assertNotEqual(key("abi=96"), key("abi=96 netfs=2"))
+        self.assertNotEqual(key("abi=96 netfs=2"), key("abi=96 netfs=3"))
+
+    def test_archive_transport_does_not_invalidate_generic_keys(self):
+        with patch.object(build, "restore"), patch.object(build, "build"), \
+             patch.object(build, "git", return_value="shared"), patch.object(build, "output") as output:
+            output.return_value = "1" * 64
+            initial = build.key("app", "aarch64")
+            self.assertEqual(output.call_args.args[-1], "")
+            build.archive("lib", "all").write_bytes(b"same outputs, other origin")
+            self.assertEqual(initial, build.key("app", "aarch64"))
+            output.return_value = "2" * 64
+            self.assertNotEqual(initial, build.key("app", "aarch64"))
+            self.local["app"]["PORT_LIBRARY"] = "1"
+            build.key("app", "aarch64")
+            self.assertEqual(output.call_args.args[-1], "compile")
 
     def test_success_key_tracks_only_the_test_and_its_inputs(self):
         def key(arch="aarch64", group="", rev="rev"):

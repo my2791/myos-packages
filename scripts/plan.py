@@ -8,6 +8,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 OS = ROOT / "work/myos"
+USER_ABIS = {"netfs"}
 ARCHES = ("x86_64", "aarch64", "riscv64")
 REPO = os.getenv("MYOS_REPO", "https://github.com/davide-matasci/myos.git")
 
@@ -35,7 +36,7 @@ def recipes():
 
 def requirements(port, build=False):
     key = "PORT_BUILD_REQUIRES" if build else "PORT_REQUIRES"
-    allowed = {"rust", "llvm"} if build else {"abi", "mlibc", "modules"}
+    allowed = {"rust", "llvm"} if build else {"abi", "mlibc", "modules"} | USER_ABIS
     result = {}
     for item in port.get(key, "").split():
         name, _, value = item.partition("=")
@@ -49,9 +50,14 @@ def requirements(port, build=False):
     return result
 
 
+def user_abis(port):
+    """Exact protocol requirements of this artifact, never its build graph."""
+    return {k: v for k, v in requirements(port).items() if k in USER_ABIS}
+
+
 def compatible(port, caps):
     needs = requirements(port) | requirements(port, True)
-    return all(int(caps[k]) >= int(v) if k == "abi" else caps[k] == v
+    return all(int(caps[k]) >= int(v) if k == "abi" else caps.get(k) == v
                for k, v in needs.items())
 
 
@@ -69,7 +75,10 @@ def candidates(repo, ref):
         mlibc = re.search(r"pub const MLIBC_ABI: u32 = (\d+);", release)
         if not mlibc:
             break
+        protocols = {k.lower(): v for k, v in re.findall(r"^pub const (\w+)_ABI: u32 = (\d+);", release, re.M)
+                     if k.lower() in USER_ABIS}
         yield rev, {
+            **protocols,
             "abi": str(1 + max(map(int, re.findall(r"^\s*const SYS_\w+: usize = (\d+);", syscalls, re.M)))),
             "mlibc": mlibc[1],
             "modules": re.search(r"pub const ABI_VERSION: u32 = (\d+);", modules)[1],
@@ -162,6 +171,18 @@ def pattern(names, arch):
     return f"port-v1-{packages}-{targets}-*"
 
 
+def migration(*, required=False):
+    path = ROOT / "migration.toml"
+    if not path.exists():
+        return {}
+    spec = tomllib.loads(path.read_text())
+    if git(ROOT, "rev-parse", "HEAD:packages") != spec["recipes"]:
+        if required:
+            raise ValueError("package recipes changed since migration review")
+        return {}
+    return spec
+
+
 def matrices(ports, builds, changed=None, long=False, tests_only=False):
     graph = links(ports)
     order(graph)  # A cycle across build, runtime or test edges would deadlock CI.
@@ -218,7 +239,12 @@ if __name__ == "__main__":
     base = os.getenv("PR_BASE")
     if base:
         paths = git(ROOT, "diff", "--name-only", base + "...HEAD").splitlines()
-        if paths and all(p.startswith("packages/") and p.split("/")[1] in ports for p in paths):
+        if "migration.toml" in paths and (spec := migration(required=True)):
+            # A migration PR tests the reviewed archives and named consumers
+            # with their complete dependencies. Publication still builds all.
+            changed = set(spec["artifacts"]) | set(spec["check"])
+            tests_only = True
+        elif paths and all(p.startswith("packages/") and p.split("/")[1] in ports for p in paths):
             changed = {p.split("/")[1] for p in paths}
             tests_only = all(p.split("/", 2)[-1] in (ports[p.split("/")[1]].get("PORT_TEST"), "extended.toml")
                              for p in paths)
