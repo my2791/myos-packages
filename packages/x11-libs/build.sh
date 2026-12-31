@@ -11,8 +11,6 @@
 #
 #   PKG_CONFIG_SYSROOT_DIR=target/x11-libs-<arch>
 #   PKG_CONFIG_LIBDIR=<that>/lib/x11/lib/pkgconfig:<that>/lib/x11/share/pkgconfig
-#
-# Then links the boot test x11_smoke against them.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -127,11 +125,6 @@ build_arch() (
   build_one "$arch" "libXcursor-$LIBXCURSOR_VERSION" --with-icondir="$PREFIX/share/icons"
   build_one "$arch" "libXinerama-$LIBXINERAMA_VERSION" "$m0"
 
-  if [ "$libc" = newlib ]; then
-    "$cc" -O2 -Wall -Wextra -I"$STAGE$PREFIX/include" "$HERE/x11_smoke.c" \
-      -o "$ROOT/target/x11-smoke-${arch}-unknown-none" \
-      -L"$STAGE$PREFIX/lib" -lX11 -lxcb -lXau
-  fi
   # xcb-proto's install byte-compiles xcbgen whatever the environment says.
   find "$STAGE" -name __pycache__ -type d -prune -exec rm -rf {} +
   echo "x11 libraries ($libc) -> $STAGE"

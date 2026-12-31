@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 import build
-from plan import OS, REPO, git, origin_file, recipes
+from plan import OS, REPO, git, origin_file, recipes, user_abis
 
 REFERENCE = "d2ed1e302ea2e3abb4671eed8fe723f8fd01761a"
 
@@ -148,4 +148,6 @@ if __name__ == "__main__":
     ports = recipes()
     build.LOCAL = {n: ports[n] for n in (build.WORK / "names").read_text().split()}
     build.environment(arch)
-    build.report("hit", str(import_port(name, arch, key)).lower())
+    # The old registry predates userspace protocol versions.
+    hit = not user_abis(ports[name]) and import_port(name, arch, key)
+    build.report("hit", str(hit).lower())

@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 import build
-from plan import OS, ROOT, REPO, closure, git, recipes
+from plan import OS, ROOT, REPO, closure, git, recipes, user_abis
 
 
 def request(path):
@@ -169,6 +169,10 @@ if __name__ == "__main__":
     if not hit and package:
         ports = recipes()
         build.LOCAL = {n: ports[n] for n in (ROOT / "work/names").read_text().split()}
+        if user_abis(ports[package[0]]):
+            # Unversioned migration sources cannot prove protocol compatibility.
+            build.report("hit", "false")
+            sys.exit(0)
         if not (OS / "packages" / package[0] / "cache.sh").exists():
             from import_port import previous_key
             previous = previous_key(*package)

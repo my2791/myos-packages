@@ -39,7 +39,7 @@ class Mirror(unittest.TestCase):
         self.enterContext(patch.object(mirror, "graph", return_value=(graph, self.apps, set())))
 
     def fixture(self, arch, missing=None):
-        lines = ["# myos release=1 commit=aaaaaaaa mlibc=1 modules=74 abi=96 per_package=1",
+        lines = ["# myos release=1 commit=aaaaaaaa mlibc=1 modules=75 netfs=2 abi=96 per_package=1",
                  "unrelated 1234 0 abc irrelevant - abi=999"]
         for name, port in self.ports.items():
             origin = self.root / plan.origin_file(name, arch, port)
@@ -50,16 +50,17 @@ class Mirror(unittest.TestCase):
         for name in sorted(self.apps):
             path = self.src / f"{arch}-{name}.tar.gz"
             port = self.ports.get(name, {})
+            needs = port.get("PORT_REQUIRES", "abi=96")
             with tarfile.open(path, "w:gz") as tar:
                 for member in ["app", *port.get("PORT_CHECK_FILES", "").split()]:
                     if member == missing:
                         continue
                     item = tarfile.TarInfo(member.replace("{arch}", arch).replace("*", "79l"))
-                    item.size = 1
-                    tar.addfile(item, io.BytesIO(b"x"))
+                    data = f"requires {needs}\n".encode() if member == "app" else b"x"
+                    item.size = len(data)
+                    tar.addfile(item, io.BytesIO(data))
             checksum = hashlib.sha256(path.read_bytes()).hexdigest()
             deps = ",".join(d + "@1234" for d in self.graph[name]["rdeps"]) or "-"
-            needs = port.get("PORT_REQUIRES", "abi=96")
             lines.append(f"{name} 1234 {path.stat().st_size} {checksum} {path.name} {deps} {needs}")
         index = self.src / f"{arch}-index.txt"
         index.write_text("\n".join(lines) + "\n")
@@ -71,6 +72,17 @@ class Mirror(unittest.TestCase):
                 self.fixture("x86_64", path)
                 with self.assertRaisesRegex(ValueError, "missing"):
                     mirror.export("x86_64")
+
+    def test_wrong_protocol_in_image_or_manifest(self):
+        index = self.fixture("aarch64")
+        index.write_text(index.read_text().replace("netfs=2", "netfs=3", 1))
+        with self.assertRaisesRegex(ValueError, "incompatible OS image"):
+            mirror.export("aarch64")
+        index.write_text(index.read_text().replace("netfs=2", "netfs=3"))
+        for port in self.ports.values():
+            port["PORT_REQUIRES"] = port["PORT_REQUIRES"].replace("netfs=2", "netfs=3")
+        with self.assertRaisesRegex(ValueError, "manifest requirements"):
+            mirror.export("aarch64")
 
     def test_corrupt_archive(self):
         self.fixture("riscv64")
@@ -136,7 +148,7 @@ class Mirror(unittest.TestCase):
         release.assemble(src, out, self.ports, True)
         index = (out / "aarch64-index.txt").read_text()
         self.assertRegex(index, r"extra .* abi=101\n")
-        self.assertRegex(index, r"surf .* abi=96\n")
+        self.assertRegex(index, r"surf .* abi=96 netfs=2\n")
         meta = json.loads((out / "builds.json").read_text())
         self.assertNotEqual(meta["extra"]["myos"], meta["surf"]["myos"])
 

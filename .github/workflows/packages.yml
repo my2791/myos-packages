@@ -597,8 +597,17 @@ jobs:
       package: 'x11-dev'
       spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['x11-dev']) }}
 
+  pkg_x11-smoke:
+    name: x11-smoke
+    needs: [plan, base, pkg_x11-libs]
+    if: ${{ fromJSON(needs.plan.outputs.packages)['x11-smoke'] != null }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: 'x11-smoke'
+      spec: ${{ toJSON(fromJSON(needs.plan.outputs.packages)['x11-smoke']) }}
+
   pack:
-    needs: [plan, pkg_pcre2, pkg_nginx, pkg_openssl, pkg_acme, pkg_awk, pkg_coreutils, pkg_bottom, pkg_glib, pkg_x11-libs, pkg_image-libs, pkg_get-alpine, pkg_tinyx, pkg_x11-fonts, pkg_x11-xft, pkg_cairo-pango, pkg_cairo-pango-smoke, pkg_ncurses, pkg_clear, pkg_samurai, pkg_cmake, pkg_dmenu, pkg_st, pkg_dwm, pkg_ripgrep, pkg_tcc, pkg_git, pkg_glib-tools, pkg_gtk3, pkg_gtk3-smoke, pkg_image-libs-smoke, pkg_libedit, pkg_sqlite, pkg_libsoup, pkg_libsoup-smoke, pkg_llvm, pkg_python, pkg_llvm-dev, pkg_lua, pkg_lynx, pkg_make, pkg_meson, pkg_patch, pkg_rustc, pkg_myos-src, pkg_os-test, pkg_rust, pkg_webkitgtk, pkg_x11-apps, pkg_surf, pkg_vim, pkg_webkitgtk-smoke, pkg_x11-dev]
+    needs: [plan, pkg_pcre2, pkg_nginx, pkg_openssl, pkg_acme, pkg_awk, pkg_coreutils, pkg_bottom, pkg_glib, pkg_x11-libs, pkg_image-libs, pkg_get-alpine, pkg_tinyx, pkg_x11-fonts, pkg_x11-xft, pkg_cairo-pango, pkg_cairo-pango-smoke, pkg_ncurses, pkg_clear, pkg_samurai, pkg_cmake, pkg_dmenu, pkg_st, pkg_dwm, pkg_ripgrep, pkg_tcc, pkg_git, pkg_glib-tools, pkg_gtk3, pkg_gtk3-smoke, pkg_image-libs-smoke, pkg_libedit, pkg_sqlite, pkg_libsoup, pkg_libsoup-smoke, pkg_llvm, pkg_python, pkg_llvm-dev, pkg_lua, pkg_lynx, pkg_make, pkg_meson, pkg_patch, pkg_rustc, pkg_myos-src, pkg_os-test, pkg_rust, pkg_webkitgtk, pkg_x11-apps, pkg_surf, pkg_vim, pkg_webkitgtk-smoke, pkg_x11-dev, pkg_x11-smoke]
   # End generated jobs
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     strategy:

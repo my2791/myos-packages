@@ -68,10 +68,28 @@ The planner tests check that the generated jobs are current.
 `PORT_REQUIRES` is per package. `abi=N` is a minimum native syscall table
 size. Use the tested build's count unless a lower floor has been verified.
 Add `mlibc=1` when the package requires that shared libc and loader
-interface, or `modules=74` for that kernel module interface. Those
+interface, or `modules=75` for that kernel module interface. Those
 versions must match exactly. Static linkage alone needs no shared libc
 version. The package manager checks the selected apps and their runtime
 dependencies before downloading. Older installers check only the header.
+
+Declare an exact userspace protocol only where the shipped files use it.
+For example, `PORT_REQUIRES="abi=96 netfs=2"` covers the new TCP and Unix
+connection offer protocol. Check programs that call `accept` or
+`socketpair`, including through static libraries, and development packages
+shipping those implementations. A connect-only client, an archive whose
+consumer links libc later, or a program merely tested with a server needs
+no such declaration. Keep test servers in their own packages. Runtime
+dependencies are checked at their pinned versions by the installer and
+launcher. Requirements are stored in the index, archive and `builds.json`.
+
+A myos change does not dispatch package CI. After a breaking change lands,
+a maintainer updates the relevant `PORT_REQUIRES` entries here and submits
+the change through the usual package workflow. A push to main publishes
+the tested mirror. A manual test run alone does not publish. To introduce
+a new named interface, add its lowercase name to `USER_ABIS` in
+`scripts/plan.py` and publish the corresponding `NAME_ABI` constant in
+myos. Missing versions do not satisfy an exact requirement.
 
 `PORT_BUILD_REQUIRES` optionally constrains the OS's LLVM source tag or
 Rust channel, for example `llvm=llvmorg-22.1.8 rust=nightly-2026-07-26`.
@@ -145,6 +163,17 @@ runs from the OS root with the architecture argument before compilation.
 CI caches each package's declared outputs. An optional `cache.sh` defines
 `myos_<name>_version_hash` and `myos_<name>_is_current` for precise keys
 and freshness checks. Use underscores in place of dashes in function names.
+
+Only declared userspace protocols enter a package's build key. Pre-split
+imports have no protocol metadata and cannot supply a declared consumer.
+Generic keys use dependency outputs rather than transport archive metadata.
+Use `PORT_LIBRARY=1` for compile-only inputs (headers and exported symbols).
+A custom `cache.sh` should use `myos_dep_hash NAME compile` for those inputs
+and the full output hash wherever it links a static implementation.
+Long, architecture-split builds also reuse Clang objects through ccache
+on a package miss. Links and packaging still run with the selected inputs.
+The archive digest includes the manifest and pinned runtime dependencies,
+so repacking can change the installed version without changing a build key.
 
 The cache is a fast local lookup. GitHub scopes a PR cache to its merge
 ref, so CI also uploads each package archive and passing guest result under

@@ -33,6 +33,19 @@ class Planner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bad PORT_REQUIRES"):
             plan.resolve(ports, history)
 
+    def test_protocol_is_exact_and_local_to_the_consumer(self):
+        ports = plan.recipes()
+        server = ports["tinyx"]
+        version = plan.user_abis(server)["netfs"]
+        for n in ("dwm", "x11-libs", "x11-xft", "x11-fonts", "st", "dmenu"):
+            self.assertEqual(plan.user_abis(ports[n]), {})
+        for caps in ({"abi": "999"}, {"abi": "999", "netfs": str(int(version) + 1)}):
+            self.assertFalse(plan.compatible(server, caps))
+            self.assertTrue(plan.compatible(ports["dwm"], caps))
+        self.assertTrue(plan.compatible(server, {"abi": "999", "netfs": version}))
+        with self.assertRaises(ValueError):
+            plan.requirements({"PORT_REQUIRES": "abi=1 netfs=2 netfs=2"})
+
     def test_cycles_and_unknown_dependencies(self):
         with self.assertRaisesRegex(ValueError, "cycle"):
             plan.order({"a": ["b"], "b": ["a"]})

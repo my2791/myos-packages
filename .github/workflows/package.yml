@@ -81,10 +81,36 @@ jobs:
         env:
           CACHE_KEY: ${{ steps.inputs.outputs.key }}
         run: python3 scripts/import_port.py "$PACKAGE" "$ARCH" "$CACHE_KEY"
+      # The split jobs are the long builds. An ABI or static library
+      # change may require a new executable but leave its objects intact.
+      - name: Restore compiler objects for long builds
+        if: matrix.arch != 'all' && steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true' && steps.prior.outputs.hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: work/ccache
+          key: objects-v1-${{ steps.inputs.outputs.key }}
+          restore-keys: |
+            objects-v1-port-v1-${{ inputs.package }}-${{ matrix.arch }}-
       - name: Build missing outputs
         id: compile
         if: steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.hit != 'true' && steps.prior.outputs.hit != 'true'
-        run: python3 scripts/build.py package "$PACKAGE" "$ARCH"
+        run: |
+          if [ "$ARCH" != all ]; then
+            if ! command -v ccache >/dev/null; then
+              apt-get update -q
+              apt-get install -y --no-install-recommends ccache
+            fi
+            # The cross drivers invoke clang by name with the complete
+            # target flags. Leave all linker invocations uncached.
+            mkdir -p work/compiler-bin
+            for tool in clang clang++; do
+              ln -s "$(command -v ccache)" "work/compiler-bin/$tool"
+            done
+            export CCACHE_DIR="$PWD/work/ccache" CCACHE_MAXSIZE=1G
+            export PATH="$PWD/work/compiler-bin:$PATH"
+          fi
+          python3 scripts/build.py package "$PACKAGE" "$ARCH"
+          if [ "$ARCH" != all ]; then ccache --show-stats; fi
       - name: Validate the package archive
         env:
           CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
