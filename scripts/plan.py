@@ -171,6 +171,18 @@ def pattern(names, arch):
     return f"port-v1-{packages}-{targets}-*"
 
 
+def migration(*, required=False):
+    path = ROOT / "migration.toml"
+    if not path.exists():
+        return {}
+    spec = tomllib.loads(path.read_text())
+    if git(ROOT, "rev-parse", "HEAD:packages") != spec["recipes"]:
+        if required:
+            raise ValueError("package recipes changed since migration review")
+        return {}
+    return spec
+
+
 def matrices(ports, builds, changed=None, long=False, tests_only=False):
     graph = links(ports)
     order(graph)  # A cycle across build, runtime or test edges would deadlock CI.
@@ -227,7 +239,12 @@ if __name__ == "__main__":
     base = os.getenv("PR_BASE")
     if base:
         paths = git(ROOT, "diff", "--name-only", base + "...HEAD").splitlines()
-        if paths and all(p.startswith("packages/") and p.split("/")[1] in ports for p in paths):
+        if "migration.toml" in paths and (spec := migration(required=True)):
+            # A migration PR tests the reviewed archives and named consumers
+            # with their complete dependencies. Publication still builds all.
+            changed = set(spec["artifacts"]) | set(spec["check"])
+            tests_only = True
+        elif paths and all(p.startswith("packages/") and p.split("/")[1] in ports for p in paths):
             changed = {p.split("/")[1] for p in paths}
             tests_only = all(p.split("/", 2)[-1] in (ports[p.split("/")[1]].get("PORT_TEST"), "extended.toml")
                              for p in paths)

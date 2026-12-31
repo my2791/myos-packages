@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 import build
-from plan import OS, ROOT, REPO, closure, git, recipes, user_abis
+from plan import OS, ROOT, REPO, closure, git, migration, recipes, user_abis
 
 
 def request(path):
@@ -127,6 +127,51 @@ def legacy_inputs(name, commit, rev):
     return tree(OS, rev, paths) == tree(OS, git(OS, "rev-parse", "HEAD"), paths)
 
 
+def reviewed(name, arch, key, dest):
+    """Import a reviewed build or fail the job before a source build can start."""
+    spec = migration()
+    if name not in spec.get("artifacts", {}):
+        return False
+    inputs = git(OS, "ls-tree", "HEAD", "--", *build.SHARED, "ports", "src/release.rs")
+    if hashlib.sha256(inputs.encode()).hexdigest() != spec["inputs"]:
+        raise ValueError(f"{name}: OS inputs changed since migration review")
+    run = api(f"actions/runs/{spec['run']}")
+    if not trusted(run) or run["event"] != "push" or run["head_sha"] != spec["source"]:
+        raise ValueError("unexpected migration source")
+    item = api(f"actions/artifacts/{spec['artifacts'][name][arch]}")
+    if item["expired"] or item["workflow_run"]["id"] != run["id"]:
+        raise ValueError(f"{name}: reviewed artifact unavailable")
+
+    port = build.LOCAL[name]
+    refresh = OS / "packages" / name / "refresh.sh"
+    if user_abis(port) and not refresh.is_file():
+        raise ValueError(f"{name}: cannot migrate an old protocol consumer unchanged")
+    build.environment(arch)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        old = Path(tmp) / dest.name
+        if not download(item, old):
+            raise ValueError(f"{name}: reviewed artifact expired")
+        build.restore(old)
+    files = build.outputs(name, arch)
+    stamp, = [OS / f for f in files if f.startswith("target/.myos-") and f.endswith("-version")]
+    previous = stamp.read_text().strip()
+    if not re.fullmatch("[0-9a-f]{64}", previous) or item["name"] != f"port-v1-{name}-{arch}-{previous}":
+        raise ValueError(f"{name}: wrong archived build stamp")
+    if refresh.is_file():
+        build.run(refresh, arch)
+    value = build.cache(name, "version_hash")
+    if build.package_key(name, arch, value, port) != key:
+        raise ValueError(f"{name}: inputs changed during migration")
+    stamp.write_text(value + "\n")
+    build.cache(name, "is_current")
+    # Retain the compiler's original revision. Drop the previous output
+    # digest and anything no longer declared, such as a split-off program.
+    origin = build.origin_file(name, arch, port)
+    build.save(dest, [f for f in files if not f.endswith("-outputs")] + [str(origin)])
+    print(f"Migrated {name} ({arch}) from artifact {item['id']}")
+    return True
+
+
 def migrate(name, arch, key, dest):
     # This path disappears naturally when the unkeyed artifacts expire.
     for item in candidates(f"package-{name}-{arch}"):
@@ -169,6 +214,9 @@ if __name__ == "__main__":
     if not hit and package:
         ports = recipes()
         build.LOCAL = {n: ports[n] for n in (ROOT / "work/names").read_text().split()}
+        if reviewed(*package, key, dest):
+            build.report("hit", "true")
+            sys.exit(0)
         if user_abis(ports[package[0]]):
             # Unversioned migration sources cannot prove protocol compatibility.
             build.report("hit", "false")

@@ -184,6 +184,18 @@ CI checks GitHub's SHA-256 before extracting a download. Expired artifacts
 are misses. Corruption and service errors stop the job. The archive keeps
 the original build revision even when tested on a newer OS.
 
+For the netfs transition, `migration.toml` pins reviewed artifact IDs from
+one successful main run. The migration PR exercises those packages, the
+listed consumers and their dependencies on all three architectures.
+The publication run still covers the complete graph, including CPython,
+which needs a fresh build for its built-in socket module. The pinned
+packages must hit the exact cache or pass migration. Missing artifacts,
+changed OS build inputs and failed validation stop the job before compilation.
+For a package supplying a new protocol implementation, the recipe's
+`refresh.sh` replaces the affected files from the new base. The compiler
+itself keeps its original build revision. Retire the file after publication.
+Changing the package tree disables these imports.
+
 For the move out of myos, CI first checks the previous base, then the
 public OS port registry. It compares the old recipe with the staged build
 files and evaluates the old stamp against current dependency outputs before

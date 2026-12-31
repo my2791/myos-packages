@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -105,10 +106,62 @@ class Reuse(unittest.TestCase):
             tree.side_effect = ["old", "recipe"]
             self.assertFalse(reuse.legacy_inputs("demo", "prev", "rev"))
 
+    def test_reviewed_import_fails_closed_and_preserves_compiler(self):
+        build = reuse.build
+        spec = dict(run=42, source=self.sha, artifacts={"demo": {"all": 11}},
+                    inputs=hashlib.sha256(b"inputs").hexdigest())
+        port = {"PORT_REQUIRES": "abi=96 netfs=2"}
+        self.run.update(event="push", head_branch="main")
+        self.api.side_effect = lambda url: self.run if url == "actions/runs/42" else self.item
+        self.enterContext(patch.multiple(build, OS=self.root, LOCAL={"demo": port}, create=True))
+        self.enterContext(patch.object(reuse, "OS", self.root))
+        self.enterContext(patch.object(reuse, "migration", return_value=spec))
+        self.enterContext(patch.object(reuse, "git", return_value="inputs"))
+        value = "2" * 64
+        key = build.package_key("demo", "all", value, port)
+
+        def restore():
+            return reuse.reviewed("demo", "all", key, self.dest)
+
+        with patch.dict(spec, inputs="changed"), self.assertRaisesRegex(ValueError, "OS inputs"):
+            restore()
+        with patch.dict(self.item, expired=True), self.assertRaisesRegex(ValueError, "unavailable"):
+            restore()
+        with self.assertRaisesRegex(ValueError, "protocol consumer"):
+            restore()
+        self.request.assert_not_called()
+
+        refresh = self.root / "packages/demo/refresh.sh"
+        refresh.parent.mkdir(parents=True)
+        refresh.write_text("#!/bin/sh\necho current >target/sdk\n")
+        refresh.chmod(0o755)
+        stamp = "target/.myos-demo-version"
+        origin = str(build.origin_file("demo", "all", port))
+        (self.root / origin).parent.mkdir(parents=True)
+        for path, data in [(origin, self.sha), (stamp, "1" * 64), ("target/sdk", "stale"),
+                           ("target/compiler", "original"), ("target/obsolete", "unused")]:
+            (self.root / path).write_text(data)
+        archive = subprocess.check_output(["tar", "--zstd", "-cf", "-", "target"], cwd=self.root)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(self.dest.name, archive)
+        self.item["digest"] = "sha256:" + hashlib.sha256(buf.getvalue()).hexdigest()
+        self.request.side_effect = lambda _: io.BytesIO(buf.getvalue())
+        outputs = [stamp, "target/compiler", "target/sdk"]
+        with patch.object(build, "outputs", return_value=outputs), patch.object(build, "cache", return_value=value):
+            with patch.dict(self.item, name=key), self.assertRaisesRegex(ValueError, "stamp"):
+                restore()
+            self.assertTrue(restore())
+        contents = subprocess.check_output(["tar", "--zstd", "-tf", self.dest], text=True)
+        self.assertEqual(set(contents.splitlines()), {*outputs, origin})
+        for path, data in [(origin, self.sha), (stamp, value), ("target/sdk", "current"),
+                           ("target/compiler", "original")]:
+            result = subprocess.check_output(["tar", "--zstd", "-xOf", self.dest, path], text=True)
+            self.assertEqual(result.strip(), data)
+
     def test_migration_checks_sources_before_download_and_preserves_origin(self):
         import build
         from plan import origin_file
-        import subprocess
 
         name, arch = "demo", "all"
         port = {"PORT_BUILD": "build.sh"}
