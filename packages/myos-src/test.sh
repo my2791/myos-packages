@@ -70,7 +70,7 @@ import filecmp, os, sys
 
 pkg, got = sys.argv[1:]
 skip = {"ripgrep-src/.cargo/config.toml", "sbase-myos-build/bc.c", "sbase-myos-build/bc.h"}
-dirs = """acpi-myos smoltcp-myos newlib-src mlibc-src mlibc-compiler-rt libressl-src
+dirs = """acpi-myos virtio-drivers-myos smoltcp-myos newlib-src mlibc-src mlibc-compiler-rt libressl-src
 oksh-myos-build sbase-myos-build ubase-myos-build dropbear-myos-build curl-src zlib-src
 limine-src ripgrep-src patched-crates pcre2-src rust-std-patch""".split()
 same = bad = 0

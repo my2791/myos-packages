@@ -100,6 +100,7 @@ myos_fn_source() (
   myos_fn_source "$@"
 )
 """)
+        # These builds predate myos's move to my2791 and stayed in the old registry.
         env = dict(os.environ, CURRENT=str(OS), GITHUB_REPOSITORY="davide-matasci/myos")
         for var in ("GITHUB_TOKEN", "GH_TOKEN", "MYOS_PORTS_ROOT"):
             env.pop(var, None)

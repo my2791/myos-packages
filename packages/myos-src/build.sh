@@ -4,10 +4,11 @@
 #
 #   the tree        every checked-in file (git ls-files)
 #   target/         the crates the tree patches, as their prepare scripts
-#                   leave them (acpi, smoltcp), mlibc's source as its
-#                   fetch and patch scripts leave it, and LibreSSL's, which
-#                   `http` links, as its fetch script leaves it; with the
-#                   stamps that tell the scripts there is nothing to fetch.
+#                   leave them (acpi, virtio-drivers, smoltcp), mlibc's
+#                   source as its fetch and patch scripts leave it, and
+#                   LibreSSL's, which `http` links, as its fetch script
+#                   leaves it; with the stamps that tell the scripts there
+#                   is nothing to fetch.
 #                   The sources of the ports a build on myos makes (oksh,
 #                   sbase, ubase, dropbear, curl, zlib, Limine's tool,
 #                   ripgrep with PCRE2 and the crates it patches), as
@@ -54,6 +55,7 @@ echo "==> myos-src: the tree"
 
 echo "==> myos-src: the patched crates"
 sh "$OUT/modules/acpi/crate/prepare.sh"
+sh "$OUT/modules/virtio/crate/prepare.sh"
 sh "$OUT/user/net/smoltcp/prepare.sh"
 
 # newlib as its fetch and patch scripts leave it, without the history.
