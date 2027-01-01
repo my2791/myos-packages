@@ -10,7 +10,7 @@ mkdir -p work
 mkdir work/myos
 mkdir -p work/myos/packages
 git init -q work/myos
-git -C work/myos fetch --depth=1 --no-tags "${MYOS_REPO:-https://github.com/davide-matasci/myos.git}" "$rev"
+git -C work/myos fetch --depth=1 --no-tags "${MYOS_REPO:-https://github.com/my2791/myos.git}" "$rev"
 git -C work/myos checkout -q --detach FETCH_HEAD
 [ "$(git -C work/myos rev-parse HEAD)" = "$rev" ]
 if [ $# = 0 ]; then

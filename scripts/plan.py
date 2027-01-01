@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OS = ROOT / "work/myos"
 USER_ABIS = {"netfs"}
 ARCHES = ("x86_64", "aarch64", "riscv64")
-REPO = os.getenv("MYOS_REPO", "https://github.com/davide-matasci/myos.git")
+REPO = os.getenv("MYOS_REPO", "https://github.com/my2791/myos.git")
 
 
 def descriptor(path):

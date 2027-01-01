@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 360
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/davide-matasci/myos-ci:latest
+      image: ghcr.io/my2791/myos-ci:latest
       options: -e HOME=/root
     env:
       ARCH: ${{ matrix.arch }}
@@ -143,7 +143,7 @@ jobs:
     timeout-minutes: 360
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/davide-matasci/myos-ci:latest
+      image: ghcr.io/my2791/myos-ci:latest
       options: -e HOME=/root --device /dev/kvm
     env:
       ARCH: ${{ matrix.arch }}

@@ -31,7 +31,7 @@ the OS from source. Use the OS mirror for system upgrades.
 ## Add a package
 
 Create `packages/<name>/`. Supply a build script, an optional guest test and the
-[myos port descriptor](https://github.com/davide-matasci/myos/blob/master/docs/ports.md).
+[myos port descriptor](https://github.com/my2791/myos/blob/master/docs/ports.md).
 Keep sources, fetch scripts, patches and any cache logic beside the
 descriptor. Use simple single-line assignments. For example, a static
 application might declare
