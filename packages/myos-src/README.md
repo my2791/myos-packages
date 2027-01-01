@@ -25,7 +25,7 @@ GiB under the tree's `target/`.
 | `vendor/` | every crate of every workspace in the tree: the root's, each module's and each program's (`cargo vendor`), and ripgrep's |
 | `Cargo.lock` beside each workspace's manifest | the versions `vendor/` holds (the repository keeps no lock file) |
 | `.cargo/config.toml` | the tree's, with crates.io replaced by `vendor/` |
-| `target/acpi-myos`, `target/smoltcp-myos` | the two crates the tree patches, as their prepare scripts leave them, with the stamps that tell those scripts there is nothing to fetch |
+| `target/acpi-myos`, `target/virtio-drivers-myos`, `target/smoltcp-myos` | the three crates the tree patches, as their prepare scripts leave them, with the stamps that tell those scripts there is nothing to fetch |
 | `target/newlib-src` | newlib's source, the C library of the C userspace, as `toolchain/newlib/fetch.sh` and `patch.sh` leave it (the pinned release with libgloss/myos in it), without its history |
 | `target/mlibc-src`, `target/mlibc-compiler-rt` | mlibc's source, the second C library, as `toolchain/mlibc/fetch.sh` and `patch.sh` leave it (the pinned tag with its meson subprojects in place and the myos sysdeps installed), without its history, and the compiler-rt builtins its build compiles |
 | `target/libressl-src` | LibreSSL's source, which `http` links (`user/tls`), as `ports/libressl/fetch.sh` leaves it: the pinned release with the myos patch, and its stamp |

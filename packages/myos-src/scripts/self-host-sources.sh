@@ -39,8 +39,9 @@ step() {
   "$@" >target/sources.log 2>&1 || { tail -n 40 target/sources.log >&2; exit 1; }
 }
 
-# The two crates the tree patches.
+# The three crates the tree patches.
 step "the acpi crate" sh modules/acpi/crate/prepare.sh
+step "the virtio-drivers crate" sh modules/virtio/crate/prepare.sh
 step "smoltcp" sh user/net/smoltcp/prepare.sh
 
 step "newlib" sh toolchain/newlib/fetch.sh
